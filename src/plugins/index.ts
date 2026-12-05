@@ -6,7 +6,7 @@
  * Decision (zero-leak subpaths): the package root entry `src/index.ts` imports nothing
  * from here and exports no plugin instance. Instances ship from one subpath entry each
  * (`@moku-labs/system/store`, `/tray`, `/notify`, `/clipboard`, `/deep-link`, `/lifecycle`,
- * `/back`, `/haptics`, `/keep-awake`), so a
+ * `/back`, `/haptics`, `/keep-awake`, `/opener`), so a
  * store-only consumer bundles zero bytes of the other capabilities — a root barrel
  * re-exporting instances measured ~2 KB gzipped of unimported capability code in every
  * consumer bundle. This file exists for readers of the source tree and for internal
@@ -21,6 +21,7 @@ export { hapticsPlugin } from "./haptics";
 export { keepAwakePlugin } from "./keep-awake";
 export { lifecyclePlugin } from "./lifecycle";
 export { notifyPlugin } from "./notify";
+export { openerPlugin } from "./opener";
 export { runtimePlugin } from "./runtime";
 export { storePlugin } from "./store";
 export { trayPlugin } from "./tray";
@@ -34,6 +35,7 @@ export type * as Haptics from "./haptics/types";
 export type * as KeepAwake from "./keep-awake/types";
 export type * as Lifecycle from "./lifecycle/types";
 export type * as Notify from "./notify/types";
+export type * as Opener from "./opener/types";
 export type * as Runtime from "./runtime/types";
 export type * as Store from "./store/types";
 export type * as Tray from "./tray/types";

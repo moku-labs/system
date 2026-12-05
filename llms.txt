@@ -1,7 +1,7 @@
 # @moku-labs/system
 
 > Isomorphic system API for Moku apps — store, tray, notify, clipboard, deep-link,
-> lifecycle, back, haptics, and keepAwake capabilities behind an env-style provider seam. A Tauri provider is selected when the
+> lifecycle, back, haptics, keepAwake, and opener capabilities behind an env-style provider seam. A Tauri provider is selected when the
 > native shell is detected; a web provider is the fallback. The same island code runs
 > unchanged on web and native. Built on @moku-labs/core (micro-kernel) and
 > @moku-labs/common (logPlugin -> ctx.log, envPlugin -> ctx.env) — both REQUIRED peer
@@ -71,12 +71,13 @@ Plugin INSTANCES are imported from subpaths, never the root:
     import { backPlugin }      from "@moku-labs/system/back";
     import { hapticsPlugin }   from "@moku-labs/system/haptics";
     import { keepAwakePlugin } from "@moku-labs/system/keep-awake";
+    import { openerPlugin }    from "@moku-labs/system/opener";
 
 Why: a root barrel re-exporting instances leaked ~2 KB gz of unimported capability code
 into every consumer (measured). With subpaths, a store-only app carries zero bytes of
-tray/notify/clipboard/deep-link/lifecycle/back/haptics/keep-awake. Root also re-exports
+tray/notify/clipboard/deep-link/lifecycle/back/haptics/keep-awake/opener. Root also re-exports
 type namespaces: Store, Tray, Notify, Clipboard, DeepLink, Lifecycle, Back, Haptics,
-KeepAwake, plus SystemResult / SystemOk / SystemErr /
+KeepAwake, Opener, plus SystemResult / SystemOk / SystemErr /
 SystemErrorReason / RuntimeKind / RuntimePlatform / JsonValue / JsonPrimitive.
 
 ### 4. Peer dependencies
@@ -86,7 +87,7 @@ Required peers (install them with the package; nothing from them is bundled):
 
 Optional Tauri peers: @tauri-apps/api (^2.12.0), @tauri-apps/plugin-store, @tauri-apps/plugin-notification,
 @tauri-apps/plugin-clipboard-manager, @tauri-apps/plugin-deep-link,
-@tauri-apps/plugin-haptics (^2.4.0) are OPTIONAL peer dependencies — dynamically imported only inside Tauri providers when the native shell
+@tauri-apps/plugin-haptics (^2.4.0), @tauri-apps/plugin-opener (^2.0.0) are OPTIONAL peer dependencies — dynamically imported only inside Tauri providers when the native shell
 is detected. Pure-web consumers do not install them. back.exit() needs
 @tauri-apps/api 2.12 or newer (exit is @since 2.12.0). keepAwake has no peer at all.
 
@@ -249,6 +250,11 @@ One line each: purpose | tier | API | events.
               "denied", hidden page -> "unavailable", no wakeLock -> "unsupported" |
               Complex | set(on: boolean): Promise<SystemResult<void>>; NO config |
               no events
+- opener    — open a URL in the system handler; Tauri: @tauri-apps/plugin-opener openUrl;
+              web: window.open(url, "_blank", "noopener,noreferrer"), mailto: in place
+              (_self); a null return is still ok; no window.open -> "unsupported"; a throw
+              -> "error" (the log names the scheme, never the URL) | Complex |
+              open(url: string): Promise<SystemResult<void>>; NO config | no events
 
 Naming: plugin name string "deepLink", directory src/plugins/deep-link/, subpath
 "@moku-labs/system/deep-link", event "deepLink:open". Plugin name string "keepAwake",
@@ -280,6 +286,9 @@ the app composes.
                | haptics:allow-vibrate (no default set)      |
     keepAwake  | none                                        | none — navigator.wakeLock in
                |                                             | the webview
+    opener     | opener:default (http, https, mailto, tel);  | tauri-plugin-opener, init()
+               | other schemes: opener:allow-open-url with   |
+               | a url scope                                 |
 
 - clipboard-manager:default grants NOTHING; the two allow-* permissions are the real ones.
 - The core:* entries (tray's four, and core:event:default) all ship inside core:default.
@@ -298,6 +307,7 @@ Cross-repo naming — @moku-labs/native keys config.system by the Tauri plugin n
     haptics       | haptics
     lifecycle     | — (not listed, no native plugin)
     keepAwake     | — (not listed, no native plugin)
+    opener        | opener
 
 ## File structure
 
@@ -313,6 +323,7 @@ Cross-repo naming — @moku-labs/native keys config.system by the Tauri plugin n
     src/back.ts                  subpath entry @moku-labs/system/back
     src/haptics.ts               subpath entry @moku-labs/system/haptics
     src/keep-awake.ts            subpath entry @moku-labs/system/keep-awake
+    src/opener.ts                subpath entry @moku-labs/system/opener
     src/plugins/runtime/         core plugin + shared seam modules:
       result.ts                  SystemResult contract + ok/err helpers (public)
       provider.ts                resolution lifecycle (internal, not exported)
@@ -333,7 +344,7 @@ Cross-repo naming — @moku-labs/native keys config.system by the Tauri plugin n
   console.*); ctx.env (never raw process.env).
 - Provider interface types are structural and local — @tauri-apps/* types are never
   re-exported (d.mts leakage guard).
-- notify, clipboard, lifecycle, back, haptics and keepAwake take no config; they are
+- notify, clipboard, lifecycle, back, haptics, keepAwake and opener take no config; they are
   excluded from pluginConfigs.
 - deepLink onOpen subscription is local and synchronous (always succeeds); on web no
   push deliveries occur in v1. Windows/Linux runtime delivery requires single-instance

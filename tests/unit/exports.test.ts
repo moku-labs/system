@@ -11,7 +11,8 @@ const CAPABILITY_INSTANCES = [
   "lifecyclePlugin",
   "backPlugin",
   "hapticsPlugin",
-  "keepAwakePlugin"
+  "keepAwakePlugin",
+  "openerPlugin"
 ];
 
 describe("package export surface", () => {
@@ -38,6 +39,7 @@ describe("package export surface", () => {
         "keepAwakePlugin",
         "lifecyclePlugin",
         "notifyPlugin",
+        "openerPlugin",
         "runtimePlugin",
         "storePlugin",
         "trayPlugin"
@@ -50,17 +52,24 @@ describe("package export surface", () => {
     });
 
     it("re-exports the same instances the new subpath entries ship", async () => {
-      const [{ lifecyclePlugin }, { backPlugin }, { hapticsPlugin }, { keepAwakePlugin }] =
-        await Promise.all([
-          import("../../src/lifecycle"),
-          import("../../src/back"),
-          import("../../src/haptics"),
-          import("../../src/keep-awake")
-        ]);
+      const [
+        { lifecyclePlugin },
+        { backPlugin },
+        { hapticsPlugin },
+        { keepAwakePlugin },
+        { openerPlugin }
+      ] = await Promise.all([
+        import("../../src/lifecycle"),
+        import("../../src/back"),
+        import("../../src/haptics"),
+        import("../../src/keep-awake"),
+        import("../../src/opener")
+      ]);
       expect(pluginBarrel.lifecyclePlugin).toBe(lifecyclePlugin);
       expect(pluginBarrel.backPlugin).toBe(backPlugin);
       expect(pluginBarrel.hapticsPlugin).toBe(hapticsPlugin);
       expect(pluginBarrel.keepAwakePlugin).toBe(keepAwakePlugin);
+      expect(pluginBarrel.openerPlugin).toBe(openerPlugin);
     });
   });
 });

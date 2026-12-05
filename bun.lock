@@ -19,6 +19,7 @@
         "@tauri-apps/plugin-deep-link": "2.4.9",
         "@tauri-apps/plugin-haptics": "2.4.1",
         "@tauri-apps/plugin-notification": "2.3.3",
+        "@tauri-apps/plugin-opener": "2.7.3",
         "@tauri-apps/plugin-store": "2.4.3",
         "@types/bun": "1.4.2",
         "@vitest/coverage-istanbul": "4.0.18",
@@ -45,6 +46,7 @@
         "@tauri-apps/plugin-deep-link": "^2.4.0",
         "@tauri-apps/plugin-haptics": "^2.4.0",
         "@tauri-apps/plugin-notification": "^2.3.0",
+        "@tauri-apps/plugin-opener": "^2.0.0",
         "@tauri-apps/plugin-store": "^2.4.0",
       },
       "optionalPeers": [
@@ -53,6 +55,7 @@
         "@tauri-apps/plugin-deep-link",
         "@tauri-apps/plugin-haptics",
         "@tauri-apps/plugin-notification",
+        "@tauri-apps/plugin-opener",
         "@tauri-apps/plugin-store",
       ],
     },
@@ -333,6 +336,8 @@
     "@tauri-apps/plugin-haptics": ["@tauri-apps/plugin-haptics@2.4.1", "", { "dependencies": { "@tauri-apps/api": "^2.12.0" } }, "sha512-y1t8CyXX4KWeJePamKwC6p/fpk5CV9DbvfcKiAgOHZWj8Gq4iILSxOp/KH4rleWz3A51oiDXbl+HdOugp5doww=="],
 
     "@tauri-apps/plugin-notification": ["@tauri-apps/plugin-notification@2.3.3", "", { "dependencies": { "@tauri-apps/api": "^2.8.0" } }, "sha512-Zw+ZH18RJb41G4NrfHgIuofJiymusqN+q8fGUIIV7vyCH+5sSn5coqRv/MWB9qETsUs97vmU045q7OyseCV3Qg=="],
+
+    "@tauri-apps/plugin-opener": ["@tauri-apps/plugin-opener@2.7.3", "", { "dependencies": { "@tauri-apps/api": "^2.12.0" } }, "sha512-Nm+v7vLBCDzYZxrmCJhpMgtPsPsKt5myMs7SMU/aBjPOmAFI1RrHfhMz7t5KlxjMOzRcelyNq1/j0pmC9SmBVA=="],
 
     "@tauri-apps/plugin-store": ["@tauri-apps/plugin-store@2.4.3", "", { "dependencies": { "@tauri-apps/api": "^2.11.0" } }, "sha512-9LWPj9yMphRi9czEtUv87XHbl1b6xgd9EXpPrUnq6nG7+nbtoF84d4Kwz9xhAv/Hf30sr58pq7EOlyI936y8qw=="],
 

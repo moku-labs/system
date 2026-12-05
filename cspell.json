@@ -10,7 +10,7 @@
     "cwd", "dotenv", "cspell", "SSG", "SPA", "SSR", "SEO", "HMR", "preact", "VNode", "hydration",
     "remark", "rehype", "shiki", "satori", "resvg", "hast", "mdast", "Cloudflare", "wrangler",
     "NFKD", "subprocess", "afplay", "paplay", "expectTypeOf", "EISDIR", "antipatterns",
-    "tauri", "deeplink", "webview", "isomorphic", "clipboard"
+    "tauri", "deeplink", "webview", "isomorphic", "clipboard", "opener"
   ],
   "ignorePaths": ["node_modules/**", "dist/**", ".planning/**"]
 }
