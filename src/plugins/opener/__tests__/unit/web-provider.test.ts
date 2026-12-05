@@ -92,19 +92,25 @@ describe("createWebOpenerProvider", () => {
       const result = await provider.open("mailto:me@example.com?body=super-secret-body");
 
       expect(result).toEqual({ ok: false, provider: "web", reason: "error", message: "blocked" });
-      expect(log.error).toHaveBeenCalledWith(
-        "opener:web-open-failed",
-        { scheme: "mailto" },
-        expect.any(Error)
-      );
+      expect(log.error).toHaveBeenCalledWith("opener:web-open-failed", {
+        scheme: "mailto",
+        name: "Error"
+      });
       expect(JSON.stringify(vi.mocked(log.error).mock.calls[0]?.[1])).not.toContain("secret");
     });
 
     it.each([
-      ["javascript:alert(1)"],
-      ["data:text/html,x"],
-      ["VBScript:msgbox(1)"]
-    ])("refuses %s without calling window.open", async url => {
+      ["javascript:alert(1)", "javascript"],
+      ["data:text/html,x", "data"],
+      ["VBScript:msgbox(1)", "vbscript"],
+      [" javascript:alert(1)", "javascript"],
+      ["\tjavascript:x", "javascript"],
+      ["java\nscript:x", "javascript"],
+      ["\u0001javascript:x", "javascript"],
+      // eslint-disable-next-line sonarjs/no-clear-text-protocols -- the refused scheme under test
+      ["ftp://x", "ftp"],
+      ["not a url", "unknown"]
+    ])("refuses %j without calling window.open", async (url, scheme) => {
       const open = vi.fn(() => undefined);
       vi.stubGlobal("window", { open });
       const log = createMockLog();
@@ -114,12 +120,45 @@ describe("createWebOpenerProvider", () => {
 
       expect(result).toEqual({ ok: false, provider: "web", reason: "error" });
       expect(open).not.toHaveBeenCalled();
-      expect(log.warn).toHaveBeenCalledWith("opener:web-open-refused", {
-        scheme: url.split(":")[0]?.toLowerCase()
+      expect(log.warn).toHaveBeenCalledWith("opener:web-open-refused", { scheme });
+    });
+
+    it.each([
+      ["http://example.com", "_blank"],
+      ["tel:+15551234", "_blank"]
+    ])("opens %s", async (url, target) => {
+      const open = vi.fn(() => undefined);
+      vi.stubGlobal("window", { open });
+      const provider = await createWebOpenerProvider(createMockLog());
+
+      const result = await provider.open(url);
+
+      expect(result.ok).toBe(true);
+      expect(open).toHaveBeenCalledWith(url, target, "noopener,noreferrer");
+    });
+
+    it("never logs the url or the error message when window.open throws", async () => {
+      const open = vi.fn(() => {
+        throw new SyntaxError(
+          "Failed to execute 'open' on 'Window': Unable to open 'mailto:a@b?body=secret'"
+        );
+      });
+      vi.stubGlobal("window", { open });
+      const log = createMockLog();
+      const provider = await createWebOpenerProvider(log);
+
+      await provider.open("mailto:a@b?body=secret");
+
+      const logged = JSON.stringify(vi.mocked(log.error).mock.calls);
+      expect(logged).not.toContain("secret");
+      expect(logged).not.toContain("a@b");
+      expect(log.error).toHaveBeenCalledWith("opener:web-open-failed", {
+        scheme: "mailto",
+        name: "SyntaxError"
       });
     });
 
-    it("wraps a non-Error throw into an Error for log.error", async () => {
+    it("maps a non-Error throw to a result and logs the name 'Error'", async () => {
       const open = vi.fn(() => {
         throw "plain string";
       });
@@ -130,7 +169,10 @@ describe("createWebOpenerProvider", () => {
       const result = await provider.open("https://example.com");
 
       expect(result).toMatchObject({ ok: false, reason: "error", message: "plain string" });
-      expect(vi.mocked(log.error).mock.calls[0]?.[2]).toBeInstanceOf(Error);
+      expect(log.error).toHaveBeenCalledWith("opener:web-open-failed", {
+        scheme: "https",
+        name: "Error"
+      });
     });
   });
 });

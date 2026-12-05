@@ -11,8 +11,8 @@ import { OPENER_METHODS } from "./types";
 
 const PROVIDER = "web";
 
-/** Schemes that run or render script in the opening page's origin; never handed to window.open. */
-const REFUSED_SCHEMES: ReadonlySet<string> = new Set(["javascript", "data", "vbscript"]);
+/** The only schemes handed to window.open (the Tauri default-urls scope); everything else is refused. */
+const ALLOWED_SCHEMES: ReadonlySet<string> = new Set(["http", "https", "mailto", "tel"]);
 
 /**
  * Structural shape of the `window` surface this provider uses. This isomorphic package's
@@ -38,17 +38,17 @@ function readOpenerWindow(): OpenerWindow | undefined {
 }
 
 /**
- * Convert a thrown/rejected value into an Error for ctx.log.error's typed `error` param.
+ * Name a thrown value for the log: its error name, or "Error". Never the message — it can quote the URL.
  *
  * @param {unknown} thrown - Whatever was thrown or rejected.
- * @returns {Error} The thrown value as an Error, wrapping non-Error throws.
+ * @returns {string} The error name.
  * @example
  * ```ts
- * catch (error) { log.error("opener:web-open-failed", { scheme: "https" }, toError(error)); }
+ * errorName(new SyntaxError("x")); // "SyntaxError"
  * ```
  */
-function toError(thrown: unknown): Error {
-  return thrown instanceof Error ? thrown : new Error(String(thrown));
+function errorName(thrown: unknown): string {
+  return thrown instanceof Error ? thrown.name : "Error";
 }
 
 /**
@@ -75,10 +75,10 @@ export async function createWebOpenerProvider(log: LogApi): Promise<OpenerProvid
 
   return {
     /**
-     * Open a URL via window.open(); javascript:, data: and vbscript: are refused.
+     * Open a URL via window.open(); only http:, https:, mailto: and tel: are allowed; any other or unparseable URL is refused.
      *
      * @param {string} url - The URL to open.
-     * @returns {Promise<SystemResult<void>>} ok unless the scheme is refused or window.open throws.
+     * @returns {Promise<SystemResult<void>>} ok unless the scheme is not allowed or window.open throws.
      * @example
      * ```ts
      * const r = await provider.open("https://example.com");
@@ -86,7 +86,7 @@ export async function createWebOpenerProvider(log: LogApi): Promise<OpenerProvid
      */
     open: (url: string): Promise<SystemResult<void>> => {
       const scheme = urlScheme(url);
-      if (REFUSED_SCHEMES.has(scheme)) {
+      if (!ALLOWED_SCHEMES.has(scheme)) {
         // Only the scheme — never the URL.
         log.warn("opener:web-open-refused", { scheme });
         return Promise.resolve(err(PROVIDER, "error"));
@@ -99,8 +99,8 @@ export async function createWebOpenerProvider(log: LogApi): Promise<OpenerProvid
         }
         return Promise.resolve(ok(undefined, PROVIDER));
       } catch (error) {
-        // Only the scheme — never the URL (a mailto body is user data).
-        log.error("opener:web-open-failed", { scheme }, toError(error));
+        // Only the scheme and error name — never the URL or the message (both can quote it).
+        log.error("opener:web-open-failed", { scheme, name: errorName(error) });
         return Promise.resolve(mapThrownToResult(PROVIDER, error));
       }
     },

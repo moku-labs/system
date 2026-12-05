@@ -12,17 +12,17 @@ import type { OpenerProvider } from "./types";
 const PROVIDER = "tauri";
 
 /**
- * Convert a thrown/rejected value into an Error for ctx.log.error's typed `error` param.
+ * Name a thrown value for the log: its error name, or "Error". Never the message — it can quote the URL.
  *
  * @param {unknown} thrown - Whatever was thrown or rejected.
- * @returns {Error} The thrown value as an Error, wrapping non-Error throws.
+ * @returns {string} The error name.
  * @example
  * ```ts
- * catch (error) { log.error("opener:tauri-open-failed", { scheme: "https" }, toError(error)); }
+ * errorName(new Error("x")); // "Error"
  * ```
  */
-function toError(thrown: unknown): Error {
-  return thrown instanceof Error ? thrown : new Error(String(thrown));
+function errorName(thrown: unknown): string {
+  return thrown instanceof Error ? thrown.name : "Error";
 }
 
 /**
@@ -55,9 +55,9 @@ export async function createTauriOpenerProvider(log: LogApi): Promise<OpenerProv
         await openUrl(url);
         return ok(undefined, PROVIDER);
       } catch (error) {
-        // Only the scheme — a mailto body or a query string is user data and never
-        // belongs in a log sink.
-        log.error("opener:tauri-open-failed", { scheme: urlScheme(url) }, toError(error));
+        // Only the scheme and error name — the URL and the error message (the Tauri scope
+        // error quotes the URL) never belong in a log sink.
+        log.error("opener:tauri-open-failed", { scheme: urlScheme(url), name: errorName(error) });
         return mapThrownToResult(PROVIDER, error);
       }
     },

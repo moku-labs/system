@@ -6,7 +6,9 @@ describe("urlScheme", () => {
   it.each([
     ["https://example.com/a?b=c", "https"],
     ["MAILTO:a@b.c?body=secret", "mailto"],
-    ["myapp+v2://open", "myapp+v2"]
+    ["myapp+v2://open", "myapp+v2"],
+    [" \tjavascript:x", "javascript"],
+    ["java\nscript:x", "javascript"]
   ])("reads the lowercased scheme of %s", (url, scheme) => {
     expect(urlScheme(url)).toBe(scheme);
   });

@@ -94,7 +94,7 @@ None — `opener` is pure request/response.
   `opener:allow-open-url` plus `opener:allow-default-urls` (what the `@moku-labs/native` registry row
   grants); `opener:default` also grants `reveal-item-in-dir`. Rust side `tauri-plugin-opener` with
   `init()`. `@moku-labs/native` codegens both from the `config.system` entry named `opener`.
-- **Refused schemes on web:** the web provider refuses `javascript:`, `data:` and `vbscript:` URLs
+- **Allowlisted schemes on web:** the web provider opens only `http:`, `https:`, `mailto:` and `tel:` URLs (read with the URL parser); anything else, or unparseable text, is refused
   (`err("web", "error")`, logged as `opener:web-open-refused` with `{ scheme }`); `window.open` is not called.
 - **Call from a user gesture on web:** browsers block `window.open` outside one — the call still
   resolves `ok` (a blocked popup returns `null`), so open from a click handler.
