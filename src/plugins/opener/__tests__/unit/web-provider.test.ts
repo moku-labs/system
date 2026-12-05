@@ -100,6 +100,25 @@ describe("createWebOpenerProvider", () => {
       expect(JSON.stringify(vi.mocked(log.error).mock.calls[0]?.[1])).not.toContain("secret");
     });
 
+    it.each([
+      ["javascript:alert(1)"],
+      ["data:text/html,x"],
+      ["VBScript:msgbox(1)"]
+    ])("refuses %s without calling window.open", async url => {
+      const open = vi.fn(() => undefined);
+      vi.stubGlobal("window", { open });
+      const log = createMockLog();
+      const provider = await createWebOpenerProvider(log);
+
+      const result = await provider.open(url);
+
+      expect(result).toEqual({ ok: false, provider: "web", reason: "error" });
+      expect(open).not.toHaveBeenCalled();
+      expect(log.warn).toHaveBeenCalledWith("opener:web-open-refused", {
+        scheme: url.split(":")[0]?.toLowerCase()
+      });
+    });
+
     it("wraps a non-Error throw into an Error for log.error", async () => {
       const open = vi.fn(() => {
         throw "plain string";

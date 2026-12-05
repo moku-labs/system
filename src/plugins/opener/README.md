@@ -90,8 +90,12 @@ None — `opener` is pure request/response.
 - **Packages:** `@tauri-apps/plugin-opener` is an *optional* peerDependency, reached only via a lazy
   dynamic import inside the Tauri provider factory — pure-web bundles never include it.
 - **Native permissions:** ACL `opener:default` covers `http`, `https`, `mailto` and `tel`; any other
-  scheme needs `opener:allow-open-url` with a `url` scope. Rust side `tauri-plugin-opener` with
+  scheme needs `opener:allow-open-url` with a `url` scope. The smallest grant is
+  `opener:allow-open-url` plus `opener:allow-default-urls` (what the `@moku-labs/native` registry row
+  grants); `opener:default` also grants `reveal-item-in-dir`. Rust side `tauri-plugin-opener` with
   `init()`. `@moku-labs/native` codegens both from the `config.system` entry named `opener`.
+- **Refused schemes on web:** the web provider refuses `javascript:`, `data:` and `vbscript:` URLs
+  (`err("web", "error")`, logged as `opener:web-open-refused` with `{ scheme }`); `window.open` is not called.
 - **Call from a user gesture on web:** browsers block `window.open` outside one — the call still
   resolves `ok` (a blocked popup returns `null`), so open from a click handler.
 - **Testing:** stub the web path with `vi.stubGlobal("window", { open: vi.fn() })` + `forceKind: "web"`;

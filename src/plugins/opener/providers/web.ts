@@ -4,12 +4,15 @@
  */
 import type { LogApi } from "@moku-labs/common";
 import type { SystemResult } from "../../runtime/result";
-import { mapThrownToResult, ok, unsupportedProvider } from "../../runtime/result";
+import { err, mapThrownToResult, ok, unsupportedProvider } from "../../runtime/result";
 import { urlScheme } from "./scheme";
 import type { OpenerProvider } from "./types";
 import { OPENER_METHODS } from "./types";
 
 const PROVIDER = "web";
+
+/** Schemes that run or render script in the opening page's origin; never handed to window.open. */
+const REFUSED_SCHEMES: ReadonlySet<string> = new Set(["javascript", "data", "vbscript"]);
 
 /**
  * Structural shape of the `window` surface this provider uses. This isomorphic package's
@@ -72,10 +75,10 @@ export async function createWebOpenerProvider(log: LogApi): Promise<OpenerProvid
 
   return {
     /**
-     * Open a URL via window.open().
+     * Open a URL via window.open(); javascript:, data: and vbscript: are refused.
      *
      * @param {string} url - The URL to open.
-     * @returns {Promise<SystemResult<void>>} ok unless window.open throws.
+     * @returns {Promise<SystemResult<void>>} ok unless the scheme is refused or window.open throws.
      * @example
      * ```ts
      * const r = await provider.open("https://example.com");
@@ -83,6 +86,11 @@ export async function createWebOpenerProvider(log: LogApi): Promise<OpenerProvid
      */
     open: (url: string): Promise<SystemResult<void>> => {
       const scheme = urlScheme(url);
+      if (REFUSED_SCHEMES.has(scheme)) {
+        // Only the scheme — never the URL.
+        log.warn("opener:web-open-refused", { scheme });
+        return Promise.resolve(err(PROVIDER, "error"));
+      }
       try {
         if (scheme === "mailto") {
           win.open(url, "_self");
