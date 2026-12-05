@@ -1,7 +1,7 @@
 {
   "name": "@moku-labs/system",
   "version": "0.1.0",
-  "description": "Isomorphic system API for Moku — store, notify, clipboard, tray, deep-link, lifecycle, back, haptics, and keep-awake capabilities via an env-style provider pattern (Tauri provider when the shell is detected, web fallback otherwise). Same island code runs on web and native.",
+  "description": "Isomorphic system API for Moku — store, notify, clipboard, tray, deep-link, lifecycle, back, haptics, keep-awake, and opener capabilities via an env-style provider pattern (Tauri provider when the shell is detected, web fallback otherwise). Same island code runs on web and native.",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.mjs",
@@ -106,6 +106,16 @@
         "types": "./dist/keep-awake.d.cts",
         "default": "./dist/keep-awake.cjs"
       }
+    },
+    "./opener": {
+      "import": {
+        "types": "./dist/opener.d.mts",
+        "default": "./dist/opener.mjs"
+      },
+      "require": {
+        "types": "./dist/opener.d.cts",
+        "default": "./dist/opener.cjs"
+      }
     }
   },
   "files": [
@@ -151,6 +161,7 @@
     "@tauri-apps/plugin-deep-link": "^2.4.0",
     "@tauri-apps/plugin-haptics": "^2.4.0",
     "@tauri-apps/plugin-notification": "^2.3.0",
+    "@tauri-apps/plugin-opener": "^2.0.0",
     "@tauri-apps/plugin-store": "^2.4.0"
   },
   "sideEffects": false,
@@ -174,6 +185,9 @@
     "@tauri-apps/plugin-notification": {
       "optional": true
     },
+    "@tauri-apps/plugin-opener": {
+      "optional": true
+    },
     "@tauri-apps/plugin-store": {
       "optional": true
     }
@@ -190,6 +204,7 @@
     "@tauri-apps/plugin-deep-link": "2.4.9",
     "@tauri-apps/plugin-haptics": "2.4.1",
     "@tauri-apps/plugin-notification": "2.3.3",
+    "@tauri-apps/plugin-opener": "2.7.3",
     "@tauri-apps/plugin-store": "2.4.3",
     "@types/bun": "1.4.2",
     "@vitest/coverage-istanbul": "4.0.18",

@@ -49,6 +49,9 @@ vi.mock("@tauri-apps/api/app", () => {
 vi.mock("@tauri-apps/plugin-haptics", () => {
   throw missingModule("@tauri-apps/plugin-haptics");
 });
+vi.mock("@tauri-apps/plugin-opener", () => {
+  throw missingModule("@tauri-apps/plugin-opener");
+});
 
 import { loadBackProvider } from "../../src/plugins/back/providers/index";
 import type { BackContext } from "../../src/plugins/back/types";
@@ -60,6 +63,8 @@ import { loadHapticsProvider } from "../../src/plugins/haptics/providers/index";
 import type { HapticsContext } from "../../src/plugins/haptics/types";
 import { loadNotifyProvider } from "../../src/plugins/notify/providers/index";
 import type { NotifyContext } from "../../src/plugins/notify/types";
+import { loadOpenerProvider } from "../../src/plugins/opener/providers/index";
+import type { OpenerContext } from "../../src/plugins/opener/types";
 import type { RuntimeApi } from "../../src/plugins/runtime/types";
 import { loadStoreProvider } from "../../src/plugins/store/providers/index";
 import type { StoreContext } from "../../src/plugins/store/types";
@@ -224,6 +229,18 @@ const CASES: readonly MissingPeerCase[] = [
         ...tauriBase(),
         runtime: { kind: "tauri", platform: "android" }
       } satisfies HapticsContext)
+  },
+  {
+    capability: "opener",
+    peer: "@tauri-apps/plugin-opener",
+    nativeName: "opener",
+    load: (): (() => Promise<unknown>) =>
+      loadOpenerProvider({
+        config: {},
+        state: { provider: null },
+        emit: vi.fn(),
+        ...tauriBase()
+      } satisfies OpenerContext)
   }
 ];
 /* eslint-enable unicorn/no-null */

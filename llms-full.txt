@@ -1,7 +1,7 @@
 # @moku-labs/system — full reference
 
 Isomorphic system API for Moku — store, tray, notify, clipboard, deep-link, lifecycle,
-back, haptics, and keepAwake capabilities behind an env-style provider seam (Tauri provider when the native shell is
+back, haptics, keepAwake, and opener capabilities behind an env-style provider seam (Tauri provider when the native shell is
 detected, web fallback otherwise). Same island code runs on web and native. Built on
 @moku-labs/core ^1.7.1 (micro-kernel) and @moku-labs/common ^0.3.4 (logPlugin -> ctx.log,
 envPlugin -> ctx.env) — both required peer dependencies.
@@ -14,7 +14,7 @@ Contents:
   3. Runtime core plugin (ctx.runtime)
   4. Capability plugins: full public types
      4.1 store  4.2 tray  4.3 notify  4.4 clipboard  4.5 deepLink
-     4.6 lifecycle  4.7 back  4.8 haptics  4.9 keepAwake
+     4.6 lifecycle  4.7 back  4.8 haptics  4.9 keepAwake  4.10 opener
   5. Event catalog
   6. Config schema & defaults (pluginConfigs)
   7. Lifecycle & provider resolution semantics
@@ -42,6 +42,7 @@ Root entry "@moku-labs/system" (src/index.ts) — helpers + TYPES ONLY, zero cap
   export type * as Back      from "./plugins/back/types";
   export type * as Haptics   from "./plugins/haptics/types";
   export type * as KeepAwake from "./plugins/keep-awake/types";
+  export type * as Opener    from "./plugins/opener/types";
   export type { JsonPrimitive, JsonValue, RuntimeKind, RuntimePlatform,
                 SystemErr, SystemErrorReason, SystemOk, SystemResult };
 
@@ -58,6 +59,7 @@ capabilities never enter your bundle):
   "@moku-labs/system/back"      -> export { backPlugin };      export type * as Back;
   "@moku-labs/system/haptics"   -> export { hapticsPlugin };   export type * as Haptics;
   "@moku-labs/system/keep-awake" -> export { keepAwakePlugin }; export type * as KeepAwake;
+  "@moku-labs/system/opener"    -> export { openerPlugin };    export type * as Opener;
 
 All entries ship ESM (+ CJS) with types; "sideEffects": false.
 
@@ -564,6 +566,26 @@ set() results:
   - any other rejection -> err(kind, "error", message), logged as keepAwake:request-failed
   - set(true) after app.stop() -> err(kind, "unavailable", "app stopped")
 
+--------------------------------------------------------------------
+4.10 opener — plugin name "opener", subpath "@moku-labs/system/opener"
+--------------------------------------------------------------------
+Opens a URL in the system handler. Tauri provider: lazy import of
+@tauri-apps/plugin-opener, open -> openUrl(url). Web provider: no window.open -> every
+method "unsupported" (unsupportedProvider); "mailto:" -> window.open(url, "_self"),
+anything else -> window.open(url, "_blank", "noopener,noreferrer"). The spec makes
+window.open return null under noopener, so a null return is still ok; only a throw is a
+failure. A throw never escapes: it maps to err(kind, "error", message) and is logged as
+opener:tauri-open-failed / opener:web-open-failed with { scheme } ONLY — never the URL
+(a mailto body carries user data). NO config, no events.
+
+src/plugins/opener/types.ts:
+
+  /** Opener API mounted at app.opener. */
+  export type OpenerApi = {
+    /** Open a URL in the system handler. */
+    open: (url: string) => Promise<SystemResult<void>>;
+  };
+
 ====================================================================
 5. Event catalog
 ====================================================================
@@ -603,7 +625,7 @@ pluginConfigs, keyed by plugin name string:
                                                             // lowercase scheme pattern
   }
 
-notify, clipboard, lifecycle, back, haptics and keepAwake take NO config — they have
+notify, clipboard, lifecycle, back, haptics, keepAwake and opener take NO config — they have
 no pluginConfigs entry.
 
 ====================================================================
@@ -814,6 +836,7 @@ imported inside Tauri providers; pure-web consumers skip them entirely:
   @tauri-apps/plugin-clipboard-manager   ^2.3.0    (clipboard)
   @tauri-apps/plugin-deep-link           ^2.4.0    (deepLink)
   @tauri-apps/plugin-haptics             ^2.4.0    (haptics)
+  @tauri-apps/plugin-opener              ^2.0.0    (opener)
 
 keepAwake has no peer dependency: navigator.wakeLock runs in the browser and the webview.
 
@@ -863,6 +886,9 @@ Cargo dependencies, plugin registrations — from the system plugins the app com
              | haptics:allow-vibrate (no default set)      |
   keepAwake  | none                                        | none — navigator.wakeLock in
              |                                             | the webview
+  opener     | opener:default (http, https, mailto, tel);  | tauri-plugin-opener, init()
+             | other schemes: opener:allow-open-url with   |
+             | a url scope                                 |
 
   - clipboard-manager:default grants NOTHING; the two allow-* permissions are the real
     ones.
@@ -885,3 +911,4 @@ which is not always this framework's plugin name:
   haptics       | haptics
   lifecycle     | — (not listed, no native plugin)
   keepAwake     | — (not listed, no native plugin)
+  opener        | opener

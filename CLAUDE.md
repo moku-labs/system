@@ -1,6 +1,6 @@
 # @moku-labs/system
 
-Isomorphic system API for Moku — `store`, `notify`, `clipboard`, `tray`, and `deep-link` capabilities exposed through an env-style provider pattern. A **Tauri provider** is used when the native shell is detected; a **web provider** is the fallback otherwise. The same island code runs unchanged on web and native.
+Isomorphic system API for Moku — `store`, `notify`, `clipboard`, `tray`, `deep-link`, and `opener` capabilities exposed through an env-style provider pattern. A **Tauri provider** is used when the native shell is detected; a **web provider** is the fallback otherwise. The same island code runs unchanged on web and native.
 
 Built on **@moku-labs/core** (micro-kernel) and **@moku-labs/common** (shared family infrastructure: `logPlugin`, `envPlugin`, branded CLI kit).
 
@@ -39,7 +39,7 @@ Plugins go in `src/plugins/`. Each capability is its own plugin.
 
 ### Domain: isomorphic system API + provider pattern
 
-Each system capability — `store`, `notify`, `clipboard`, `tray`, `deep-link` — is a plugin that injects its API onto `ctx`, following the env-style provider pattern (the same way `envPlugin` injects `ctx.env`). At runtime each capability selects a provider:
+Each system capability — `store`, `notify`, `clipboard`, `tray`, `deep-link`, `opener` — is a plugin that injects its API onto `ctx`, following the env-style provider pattern (the same way `envPlugin` injects `ctx.env`). At runtime each capability selects a provider:
 
 - **Tauri provider** — chosen when the Tauri shell is detected (native).
 - **Web provider** — the fallback when no native shell is present.
@@ -106,7 +106,7 @@ Agents run autonomously to validate code; build commands call them automatically
 ### Typical Workflow
 
 1. `/moku:brainstorm create framework "isomorphic system API with Tauri/web provider selection"` — optional, explore the provider-detection and API-shape decisions.
-2. `/moku:plan create framework` — design the capability plugins (`store`, `notify`, `clipboard`, `tray`, `deep-link`) and the provider-selection structure (3 approval gates).
+2. `/moku:plan create framework` — design the capability plugins (`store`, `notify`, `clipboard`, `tray`, `deep-link`, `opener`) and the provider-selection structure (3 approval gates).
 3. `/moku:build framework` — implement everything from specs; validators run automatically after each plugin.
 4. `/moku:plan add plugin <name> "..."` + `/moku:build add <name>` — add a further capability plugin later.
 

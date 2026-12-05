@@ -13,7 +13,8 @@ export default defineConfig({
     lifecycle: "src/lifecycle.ts",
     back: "src/back.ts",
     haptics: "src/haptics.ts",
-    "keep-awake": "src/keep-awake.ts"
+    "keep-awake": "src/keep-awake.ts",
+    opener: "src/opener.ts"
   },
   format: ["esm", "cjs"],
   dts: true,
