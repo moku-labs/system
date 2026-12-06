@@ -17,6 +17,12 @@ import type { NotifyProvider } from "./types";
 
 const PROVIDER = "tauri";
 const MOBILE_ONLY = "scheduling is mobile-only";
+const NO_WEBVIEW_NOTIFICATION = "window.Notification is unavailable in this webview";
+const NOT_GRANTED = "notification permission not granted";
+
+// `Schedule.at(date, repeating, allowWhileIdle)`: a one-shot alarm that still fires in Doze.
+const REPEATING = false;
+const ALLOW_WHILE_IDLE = true;
 
 /**
  * Convert a thrown/rejected value into an Error for ctx.log.error's typed `error` param.
@@ -25,7 +31,7 @@ const MOBILE_ONLY = "scheduling is mobile-only";
  * @returns {Error} The thrown value as an Error, wrapping non-Error throws.
  * @example
  * ```ts
- * catch (error) { log.error("notify:tauri-show-failed", undefined, toError(error)); }
+ * toError("boom").message; // "boom"
  * ```
  */
 function toError(thrown: unknown): Error {
@@ -41,7 +47,7 @@ function toError(thrown: unknown): Error {
  * @returns {boolean} True when `window.Notification` can be constructed.
  * @example
  * ```ts
- * if (!hasNotificationConstructor()) return err("tauri", "unavailable", "...");
+ * hasNotificationConstructor(); // false in a webview without window.Notification
  * ```
  */
 function hasNotificationConstructor(): boolean {
@@ -62,7 +68,7 @@ type PendingEntry = {
  * @returns {boolean} True on iOS and Android.
  * @example
  * ```ts
- * if (!isMobile(platform)) return err("tauri", "unsupported", "scheduling is mobile-only");
+ * isMobile("ios"); // true
  * ```
  */
 function isMobile(platform: RuntimePlatform): boolean {
@@ -80,7 +86,8 @@ function isMobile(platform: RuntimePlatform): boolean {
  * @returns {Promise<NotifyProvider>} The Tauri-backed notification provider.
  * @example
  * ```ts
- * const provider = await createTauriNotifyProvider(log, "ios");
+ * const provider = await createTauriNotifyProvider(ctx.log, "android");
+ * await provider.isPermissionGranted(); // { ok: true, value: false, provider: "tauri" }
  * ```
  */
 export async function createTauriNotifyProvider(
@@ -88,9 +95,9 @@ export async function createTauriNotifyProvider(
   platform: RuntimePlatform = "unknown"
 ): Promise<NotifyProvider> {
   const plugin = await import("@tauri-apps/plugin-notification");
-  const { isPermissionGranted, requestPermission, sendNotification } = plugin;
+  const { requestPermission, sendNotification } = plugin;
   // The plugin types say Promise<boolean>; mobile answers null for "not asked yet".
-  const readPermission: () => Promise<PermissionAnswer> = isPermissionGranted;
+  const readPermission: () => Promise<PermissionAnswer> = plugin.isPermissionGranted;
   const mobile = isMobile(platform);
   const idTable = createIdTable();
 
@@ -109,7 +116,7 @@ export async function createTauriNotifyProvider(
    * @returns {boolean} The same granted state, for direct return.
    * @example
    * ```ts
-   * return ok(rememberGranted(await isPermissionGranted()), PROVIDER);
+   * rememberGranted(true); // true, and the next read skips the plugin
    * ```
    */
   function rememberGranted(granted: boolean): boolean {
@@ -118,19 +125,62 @@ export async function createTauriNotifyProvider(
   }
 
   /**
+   * Read the granted state from the plugin and refresh the cache. Only a `true` answer
+   * counts as granted: `null` ("not asked yet" on mobile) is not-granted, never leaked on.
+   *
+   * @returns {Promise<boolean>} Whether notification permission is granted.
+   * @example
+   * ```ts
+   * await fetchGranted(); // false while the player has not allowed notifications
+   * ```
+   */
+  async function fetchGranted(): Promise<boolean> {
+    return rememberGranted((await readPermission()) === true);
+  }
+
+  /**
    * Read the granted state, reusing the cached value only while it says "granted".
    *
    * @returns {Promise<boolean>} Whether notification permission is granted.
    * @example
    * ```ts
-   * if (!(await readGranted())) return err(PROVIDER, "denied", "...");
+   * await readGranted(); // true without an IPC call once "granted" was cached
    * ```
    */
   async function readGranted(): Promise<boolean> {
     if (grantedCache === true) {
       return true;
     }
-    return rememberGranted(await isPermissionGranted());
+    return fetchGranted();
+  }
+
+  /**
+   * Build the plugin's notification for a reminder: the numeric id, the one-shot
+   * schedule, and the game's own id (plus data) in `extra` for the later tap slice.
+   *
+   * @param {LocalNotice} notice - The reminder.
+   * @param {number} n - The numeric id handed to the plugin.
+   * @returns {Parameters<typeof sendNotification>[0]} The notification to send.
+   * @example
+   * ```ts
+   * buildScheduledNotification({ id: "energy.full", title: "Energy is full", at: 1767225600000 }, 42);
+   * // { id: 42, title: "Energy is full", schedule: ..., extra: { mokuId: "energy.full" } }
+   * ```
+   */
+  function buildScheduledNotification(
+    notice: LocalNotice,
+    n: number
+  ): Parameters<typeof sendNotification>[0] {
+    return {
+      id: n,
+      title: notice.title,
+      ...(notice.body === undefined ? {} : { body: notice.body }),
+      schedule: plugin.Schedule.at(new Date(notice.at), REPEATING, ALLOW_WHILE_IDLE),
+      extra: {
+        mokuId: notice.id,
+        ...(notice.data === undefined ? {} : { data: notice.data })
+      }
+    };
   }
 
   return {
@@ -142,12 +192,12 @@ export async function createTauriNotifyProvider(
      * @returns {Promise<SystemResult<boolean>>} Granted state.
      * @example
      * ```ts
-     * const r = await provider.isPermissionGranted();
+     * await provider.isPermissionGranted(); // { ok: true, value: true, provider: "tauri" }
      * ```
      */
     isPermissionGranted: async (): Promise<SystemResult<boolean>> => {
       try {
-        return ok(rememberGranted(await isPermissionGranted()), PROVIDER);
+        return ok(await fetchGranted(), PROVIDER);
       } catch (error) {
         log.error("notify:tauri-is-permission-granted-failed", undefined, toError(error));
         return mapThrownToResult(PROVIDER, error);
@@ -163,7 +213,7 @@ export async function createTauriNotifyProvider(
      * @returns {Promise<SystemResult<boolean>>} Granted after the prompt.
      * @example
      * ```ts
-     * const r = await provider.requestPermission();
+     * await provider.requestPermission(); // { ok: true, value: true, provider: "tauri" }
      * ```
      */
     requestPermission: async (): Promise<SystemResult<boolean>> => {
@@ -188,17 +238,18 @@ export async function createTauriNotifyProvider(
      * @returns {Promise<SystemResult<void>>} ok when displayed.
      * @example
      * ```ts
-     * const r = await provider.show({ title: "Done" });
+     * await provider.show({ title: "Done", body: "Export finished." });
+     * // { ok: true, value: undefined, provider: "tauri" }
      * ```
      */
     show: async (options: NotifyOptions): Promise<SystemResult<void>> => {
       try {
         const granted = await readGranted();
         if (!granted) {
-          return err(PROVIDER, "denied", "notification permission not granted");
+          return err(PROVIDER, "denied", NOT_GRANTED);
         }
         if (!hasNotificationConstructor()) {
-          return err(PROVIDER, "unavailable", "window.Notification is unavailable in this webview");
+          return err(PROVIDER, "unavailable", NO_WEBVIEW_NOTIFICATION);
         }
         sendNotification(options);
         return ok(undefined, PROVIDER);
@@ -216,7 +267,7 @@ export async function createTauriNotifyProvider(
      * @returns {Promise<SystemResult<NotifyPermission>>} The permission state.
      * @example
      * ```ts
-     * const r = await provider.permission();
+     * await provider.permission(); // { ok: true, value: "ask", provider: "tauri" }
      * ```
      */
     permission: async (): Promise<SystemResult<NotifyPermission>> => {
@@ -240,10 +291,12 @@ export async function createTauriNotifyProvider(
      * @returns {Promise<SystemResult<void>>} ok when handed to the OS.
      * @example
      * ```ts
-     * const r = await provider.schedule({ id: "energy.full", title: "Full", at: Date.now() + 60_000 });
+     * await provider.schedule({ id: "energy.full", title: "Energy is full", at: Date.now() + 3_600_000 });
+     * // on desktop: { ok: false, reason: "unsupported", provider: "tauri" }
      * ```
      */
     schedule: async (notice: LocalNotice): Promise<SystemResult<void>> => {
+      // Reject what cannot be scheduled: desktop, or a notice with a bad field.
       if (!mobile) {
         return err(PROVIDER, "unsupported", MOBILE_ONLY);
       }
@@ -251,26 +304,23 @@ export async function createTauriNotifyProvider(
       if (invalid !== undefined) {
         return err(PROVIDER, "error", invalid);
       }
+
       try {
+        // Require permission (never prompt) and a webview that can show the notification.
         if (!(await readGranted())) {
-          return err(PROVIDER, "denied", "notification permission not granted");
+          return err(PROVIDER, "denied", NOT_GRANTED);
         }
         if (!hasNotificationConstructor()) {
-          return err(PROVIDER, "unavailable", "window.Notification is unavailable in this webview");
+          return err(PROVIDER, "unavailable", NO_WEBVIEW_NOTIFICATION);
         }
+
+        // Replace any earlier reminder with this id: replace-by-id is not verified for
+        // the plugin on either OS, so cancel explicitly before the new send.
         const n = numericId(notice.id);
-        // Replace-by-id is not verified for the plugin on either OS: cancel explicitly.
         await plugin.cancel([n]);
-        sendNotification({
-          id: n,
-          title: notice.title,
-          ...(notice.body === undefined ? {} : { body: notice.body }),
-          schedule: plugin.Schedule.at(new Date(notice.at), false, true),
-          extra: {
-            mokuId: notice.id,
-            ...(notice.data === undefined ? {} : { data: notice.data })
-          }
-        });
+
+        // Hand it to the OS and remember its id, so pending() can name it again.
+        sendNotification(buildScheduledNotification(notice, n));
         idTable.remember(n, notice.id);
         return ok(undefined, PROVIDER);
       } catch (error) {
@@ -288,16 +338,19 @@ export async function createTauriNotifyProvider(
      * @returns {Promise<SystemResult<void>>} ok when handed to the OS.
      * @example
      * ```ts
-     * await provider.cancel(["energy.full"]);
+     * await provider.cancel(["energy.full"]); // one reminder
+     * await provider.cancel(); // every pending reminder
      * ```
      */
     cancel: async (ids?: readonly string[]): Promise<SystemResult<void>> => {
       if (!mobile) {
         return err(PROVIDER, "unsupported", MOBILE_ONLY);
       }
+
       if (ids?.length === 0) {
         return ok(undefined, PROVIDER);
       }
+
       try {
         if (ids === undefined) {
           await plugin.cancelAll();
@@ -316,27 +369,30 @@ export async function createTauriNotifyProvider(
 
     /**
      * List the reminders scheduled through this API that still wait (mobile only). The
-     * plugin reports numeric ids; the id table names them again, and entries it does not
-     * know (not scheduled here) are skipped.
+     * plugin reports numeric ids; the id table names them again (read once per call), and
+     * entries it does not know (not scheduled here) are skipped.
      *
      * @returns {Promise<SystemResult<readonly PendingNotice[]>>} The waiting reminders.
      * @example
      * ```ts
-     * const r = await provider.pending(); // ok([{ id: "energy.full", at: 1767225600000 }])
+     * await provider.pending(); // ok: [{ id: "energy.full", at: 1767225600000 }]
      * ```
      */
     pending: async (): Promise<SystemResult<readonly PendingNotice[]>> => {
       if (!mobile) {
         return err(PROVIDER, "unsupported", MOBILE_ONLY);
       }
+
       try {
         const entries: readonly PendingEntry[] = await plugin.pending();
+        const names = idTable.snapshot();
         const notices: PendingNotice[] = [];
         for (const entry of entries) {
-          const id = idTable.lookup(entry.id);
-          if (id !== undefined) {
-            notices.push({ id, at: parsePendingDate(entry.schedule?.at?.date) });
+          const id = names.get(String(entry.id));
+          if (id === undefined) {
+            continue;
           }
+          notices.push({ id, at: parsePendingDate(entry.schedule?.at?.date) });
         }
         return ok(notices, PROVIDER);
       } catch (error) {
@@ -351,7 +407,7 @@ export async function createTauriNotifyProvider(
      * @returns {Promise<void>} Resolves immediately.
      * @example
      * ```ts
-     * await provider.dispose();
+     * await provider.dispose(); // resolves immediately; nothing to release
      * ```
      */
     dispose: (): Promise<void> => Promise.resolve()

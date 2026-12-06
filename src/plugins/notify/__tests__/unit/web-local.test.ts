@@ -46,11 +46,13 @@ describe("web provider: local notifications", () => {
     vi.stubGlobal("Notification", createFakeNotificationCtor("granted"));
     const provider = await createWebNotifyProvider(createMockLog());
 
-    expect(await provider.schedule(NOTICE)).toEqual(UNSUPPORTED);
-    expect(await provider.schedule({ ...NOTICE, id: "" })).toEqual(UNSUPPORTED);
-    expect(await provider.cancel(["energy.full"])).toEqual(UNSUPPORTED);
-    expect(await provider.cancel()).toEqual(UNSUPPORTED);
-    expect(await provider.pending()).toEqual(UNSUPPORTED);
+    const explained = { ...UNSUPPORTED, message: "scheduling is mobile-only" };
+
+    expect(await provider.schedule(NOTICE)).toEqual(explained);
+    expect(await provider.schedule({ ...NOTICE, id: "" })).toEqual(explained);
+    expect(await provider.cancel(["energy.full"])).toEqual(explained);
+    expect(await provider.cancel()).toEqual(explained);
+    expect(await provider.pending()).toEqual(explained);
   });
 
   it("without a Notification global the stand-in answers 'unsupported' for the new methods too", async () => {

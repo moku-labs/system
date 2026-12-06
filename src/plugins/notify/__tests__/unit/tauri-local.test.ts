@@ -149,6 +149,18 @@ describe("tauri permission()", () => {
   });
 });
 
+describe("tauri isPermissionGranted()", () => {
+  it("a not-asked-yet null answer is ok(false), never a null leaking into the boolean result", async () => {
+    // eslint-disable-next-line unicorn/no-null -- the plugin's raw answer for "not asked yet"
+    mockIsPermissionGranted.mockResolvedValue(null);
+    const provider = await mobileProvider();
+
+    const result = await provider.isPermissionGranted();
+
+    expect(result).toEqual({ ok: true, value: false, provider: "tauri" });
+  });
+});
+
 describe("tauri desktop: scheduling is mobile-only", () => {
   it.each([
     "macos",
@@ -526,6 +538,44 @@ describe("tauri pending() and the id table", () => {
 
     expect(scheduled.ok).toBe(true);
     expect(result.ok && result.value.map(entry => entry.id)).toEqual(["energy.full"]);
+  });
+
+  it("reads the stored table once per pending() call, however many reminders wait", async () => {
+    const { storage } = createFakeStorage();
+    const getItem = vi.spyOn(storage, "getItem");
+    vi.stubGlobal("localStorage", storage);
+    const provider = await mobileProvider();
+    const ids = ["a", "b", "c", "d"];
+    for (const id of ids) {
+      await provider.schedule(notice({ id }));
+    }
+    mockPending.mockResolvedValue(ids.map(id => pendingEntry(id, new Date(NOW + 1))));
+    getItem.mockClear();
+
+    const result = await provider.pending();
+
+    expect(result.ok && result.value.map(entry => entry.id)).toEqual(ids);
+    expect(getItem).toHaveBeenCalledTimes(1);
+  });
+
+  it("after a failed storage write pending() still names the id just scheduled, not the stale stored table", async () => {
+    const stale = JSON.stringify({ [String(numericId("old.one"))]: "old.one" });
+    vi.stubGlobal("localStorage", {
+      getItem: () => stale,
+      setItem: () => {
+        throw new Error("quota");
+      }
+    });
+    const provider = await mobileProvider();
+    await provider.schedule(notice({ id: "energy.full" }));
+    mockPending.mockResolvedValue([
+      pendingEntry("old.one", new Date(NOW + 1)),
+      pendingEntry("energy.full", new Date(NOW + 2))
+    ]);
+
+    const result = await provider.pending();
+
+    expect(result.ok && result.value.map(entry => entry.id)).toEqual(["old.one", "energy.full"]);
   });
 
   it("a damaged stored value never throws and is replaced by the next write", async () => {

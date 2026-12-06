@@ -81,14 +81,7 @@ export type PendingNotice = {
   at: number | undefined;
 };
 
-/**
- * Internal notify state — the resolution slot.
- *
- * @example
- * ```ts
- * { provider: null }
- * ```
- */
+/** Internal notify state — the resolution slot. */
 export type NotifyState = ResolutionState<NotifyProvider>;
 
 /**
@@ -111,22 +104,47 @@ export type NotifyContext = PluginCtx<Record<string, never>, NotifyState> & {
  */
 export type NotifyApi = {
   /**
-   * Whether notification permission is currently granted.
+   * Whether notification permission is currently granted. Reads through to the platform
+   * every time (no stale answer), so call it again after the player may have changed the
+   * setting in the OS. A boolean cannot tell "not asked yet" from "refused": use
+   * `permission()` when the difference matters. Never prompts.
    *
    * @returns {Promise<SystemResult<boolean>>} Granted state.
+   * @example
+   * ```ts
+   * // A settings screen opens: show the switch as on only when permission is granted.
+   * const granted = await app.notify.isPermissionGranted();
+   * // { ok: true, value: false, provider: "tauri" }
+   * ```
    */
   isPermissionGranted: () => Promise<SystemResult<boolean>>;
   /**
-   * Prompt the user for notification permission.
+   * Prompt the user for notification permission. This is the ONLY method that may open
+   * the OS or browser prompt: `show()`, `schedule()` and the reads never do, so call it
+   * from a deliberate tap, after your own explainer. A denied or dismissed prompt is a
+   * returned `ok(false)`, not an error.
    *
    * @returns {Promise<SystemResult<boolean>>} Granted after the prompt.
+   * @example
+   * ```ts
+   * // The player taps "Turn on reminders": ask now, from the tap.
+   * const answer = await app.notify.requestPermission();
+   * // { ok: true, value: true, provider: "tauri" }
+   * ```
    */
   requestPermission: () => Promise<SystemResult<boolean>>;
   /**
-   * Show a notification. Never auto-prompts — err("denied") when permission is not granted.
+   * Show a notification now. Never auto-prompts: when permission is not granted it
+   * answers `err("denied")`, so ask first with `requestPermission()`.
    *
    * @param {NotifyOptions} options - Notification content.
    * @returns {Promise<SystemResult<void>>} ok when displayed.
+   * @example
+   * ```ts
+   * // An export finished while the app is in the background.
+   * const shown = await app.notify.show({ title: "Done", body: "Export finished." });
+   * // { ok: true, value: undefined, provider: "tauri" }
+   * ```
    */
   show: (options: NotifyOptions) => Promise<SystemResult<void>>;
   /**
@@ -185,7 +203,7 @@ export type NotifyApi = {
    * @returns {Promise<SystemResult<readonly PendingNotice[]>>} The waiting reminders, with the game's own ids.
    * @example
    * ```ts
-   * await app.notify.schedule({ id: "energy.full", title: "Energy is full", at: Date.now() + 60_000 });
+   * await app.notify.schedule({ id: "energy.full", title: "Energy is full", at: 1767225600000 });
    * const waiting = await app.notify.pending();
    * // waiting.ok && waiting.value => [{ id: "energy.full", at: 1767225600000 }]
    * ```

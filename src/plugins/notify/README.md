@@ -125,7 +125,7 @@ type PendingNotice = {
 | API called before `app.start()` | `err(kind, "unavailable", "app not started — call app.start() first")` |
 | App stopped while the provider was still resolving | `err(kind, "unavailable", "stopped during resolution")` |
 | Method-time throw from either provider (incl. Tauri ACL throws — ambiguous, D-004) | `err(kind, "error", message)` |
-| `schedule` / `cancel` / `pending` on web (every call, no validation) | `err("web", "unsupported")` |
+| `schedule` / `cancel` / `pending` on web (every call, no validation) | `err("web", "unsupported", "scheduling is mobile-only")` (with the `Notification` global absent: `err("web", "unsupported")`, no message) |
 | `schedule` / `cancel` / `pending` on Tauri **desktop** (platform not `ios` / `android`), checked first, no plugin call | `err("tauri", "unsupported", "scheduling is mobile-only")` |
 | `schedule` with an empty `id` or `title`, a non-finite `at`, or `at <= Date.now()` (Tauri) | `err("tauri", "error", "<field> …")` — a caller error: nothing sent, nothing logged |
 | `schedule` without permission (Tauri) | `err("tauri", "denied", "notification permission not granted")` — no prompt |
@@ -165,7 +165,8 @@ The web provider needs no cache — `Notification.permission` is a synchronous p
   from the package root). Two different ids can collide (about 1 in 2 billion per pair); that is
   documented, not handled — a collision makes the later reminder replace the earlier one.
 - **Replace by id = cancel, then send.** Scheduling the same `id` again first cancels that numeric id,
-  then sends the new reminder, so replacing holds on iOS and Android alike.
+  then sends the new reminder, so replacing holds on iOS and Android alike. If `sendNotification` throws
+  after that cancel, the earlier reminder is already gone and the result is `err("tauri", "error", …)`.
 - **The pending id table.** The plugin's `pending()` reports numeric ids only (no `extra`), so the
   provider keeps a table `numeric id → your id` in the webview `localStorage` under `moku-notify-ids`
   (a JSON object). A successful `schedule` writes it, `cancel(ids)` prunes it (after the plugin

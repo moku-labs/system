@@ -18,7 +18,8 @@ import { createWebNotifyProvider } from "./web";
  * @returns {() => Promise<NotifyProvider>} The load closure for the selected provider.
  * @example
  * ```ts
- * startResolution(ctx.runtime.kind, ctx, loadNotifyProvider(ctx));
+ * const load = loadNotifyProvider(ctx); // ctx.runtime.kind === "web" → web provider closure
+ * const provider = await load();
  * ```
  */
 export function loadNotifyProvider(ctx: NotifyContext): () => Promise<NotifyProvider> {

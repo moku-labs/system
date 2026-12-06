@@ -12,6 +12,7 @@ import type { NotifyProvider } from "./types";
 import { NOTIFY_METHODS } from "./types";
 
 const PROVIDER = "web";
+const MOBILE_ONLY = "scheduling is mobile-only";
 
 /**
  * Structural, local mirror of the DOM `NotificationPermission` union. Declared locally
@@ -37,7 +38,7 @@ type WebNotificationConstructor = {
  * @returns {WebNotificationConstructor | undefined} The Notification constructor, or undefined.
  * @example
  * ```ts
- * const NotificationCtor = readNotificationGlobal();
+ * readNotificationGlobal(); // undefined during SSR
  * ```
  */
 function readNotificationGlobal(): WebNotificationConstructor | undefined {
@@ -52,7 +53,7 @@ function readNotificationGlobal(): WebNotificationConstructor | undefined {
  * @returns {Error} The thrown value as an Error, wrapping non-Error throws.
  * @example
  * ```ts
- * catch (error) { log.error("notify:web-show-failed", undefined, toError(error)); }
+ * toError("boom").message; // "boom"
  * ```
  */
 function toError(thrown: unknown): Error {
@@ -85,7 +86,8 @@ function toNotifyPermission(permission: WebNotificationPermission): NotifyPermis
  *   all-unsupported stand-in when the global is absent.
  * @example
  * ```ts
- * const provider = await createWebNotifyProvider(log);
+ * const provider = await createWebNotifyProvider(ctx.log);
+ * await provider.permission(); // { ok: true, value: "ask", provider: "web" }
  * ```
  */
 export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvider> {
@@ -101,7 +103,7 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
      * @returns {Promise<SystemResult<boolean>>} Granted state.
      * @example
      * ```ts
-     * const r = await provider.isPermissionGranted();
+     * await provider.isPermissionGranted(); // { ok: true, value: false, provider: "web" }
      * ```
      */
     isPermissionGranted: (): Promise<SystemResult<boolean>> =>
@@ -116,7 +118,7 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
      * @returns {Promise<SystemResult<boolean>>} Granted after the prompt.
      * @example
      * ```ts
-     * const r = await provider.requestPermission();
+     * await provider.requestPermission(); // { ok: true, value: true, provider: "web" }
      * ```
      */
     requestPermission: async (): Promise<SystemResult<boolean>> => {
@@ -137,7 +139,8 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
      * @returns {Promise<SystemResult<void>>} ok when displayed.
      * @example
      * ```ts
-     * const r = await provider.show({ title: "Done" });
+     * await provider.show({ title: "Done", body: "Export finished." });
+     * // { ok: true, value: undefined, provider: "web" }
      * ```
      */
     show: (options: NotifyOptions): Promise<SystemResult<void>> => {
@@ -163,7 +166,7 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
      * @returns {Promise<SystemResult<NotifyPermission>>} The permission state.
      * @example
      * ```ts
-     * const r = await provider.permission(); // ok("ask") before the first prompt
+     * await provider.permission(); // { ok: true, value: "ask", provider: "web" }
      * ```
      */
     permission: (): Promise<SystemResult<NotifyPermission>> =>
@@ -176,11 +179,12 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
      * @returns {Promise<SystemResult<void>>} err("web", "unsupported").
      * @example
      * ```ts
-     * const r = await provider.schedule(notice); // { ok: false, reason: "unsupported" }
+     * await provider.schedule({ id: "energy.full", title: "Energy is full", at: Date.now() + 3_600_000 });
+     * // { ok: false, reason: "unsupported", provider: "web" }
      * ```
      */
     schedule: (_notice: LocalNotice): Promise<SystemResult<void>> =>
-      Promise.resolve(err(PROVIDER, "unsupported")),
+      Promise.resolve(err(PROVIDER, "unsupported", MOBILE_ONLY)),
 
     /**
      * Cancelling is not available in a browser — always unsupported.
@@ -189,11 +193,11 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
      * @returns {Promise<SystemResult<void>>} err("web", "unsupported").
      * @example
      * ```ts
-     * const r = await provider.cancel(); // { ok: false, reason: "unsupported" }
+     * await provider.cancel(["energy.full"]); // { ok: false, reason: "unsupported", provider: "web" }
      * ```
      */
     cancel: (_ids?: readonly string[]): Promise<SystemResult<void>> =>
-      Promise.resolve(err(PROVIDER, "unsupported")),
+      Promise.resolve(err(PROVIDER, "unsupported", MOBILE_ONLY)),
 
     /**
      * Listing pending reminders is not available in a browser — always unsupported.
@@ -201,11 +205,11 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
      * @returns {Promise<SystemResult<readonly PendingNotice[]>>} err("web", "unsupported").
      * @example
      * ```ts
-     * const r = await provider.pending(); // { ok: false, reason: "unsupported" }
+     * await provider.pending(); // { ok: false, reason: "unsupported", provider: "web" }
      * ```
      */
     pending: (): Promise<SystemResult<readonly PendingNotice[]>> =>
-      Promise.resolve(err(PROVIDER, "unsupported")),
+      Promise.resolve(err(PROVIDER, "unsupported", MOBILE_ONLY)),
 
     /**
      * Teardown — no-op; there is no OS artifact to release for the web provider.
@@ -213,7 +217,7 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
      * @returns {Promise<void>} Resolves immediately.
      * @example
      * ```ts
-     * await provider.dispose();
+     * await provider.dispose(); // resolves immediately; nothing to release
      * ```
      */
     dispose: (): Promise<void> => Promise.resolve()

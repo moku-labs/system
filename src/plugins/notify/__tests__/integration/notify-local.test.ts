@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 const { mockIsPermissionGranted, mockCancel, mockCancelAll, mockPending, mockSendNotification } =
   vi.hoisted(() => ({
@@ -24,9 +24,11 @@ vi.mock("@tauri-apps/plugin-notification", () => ({
 }));
 
 import { coreConfig } from "../../../../config";
+import type { SystemResult } from "../../../runtime/result";
 import type { RuntimeConfig } from "../../../runtime/types";
 import { notifyPlugin } from "../../index";
 import { numericId } from "../../providers/ids";
+import type { NotifyPermission, PendingNotice } from "../../types";
 import { createFakeStorage } from "../unit/test-helpers";
 
 /** Same bootstrap as notify.test.ts: the real coreConfig with notify as the sole regular plugin. */
@@ -110,5 +112,16 @@ describe("complex tier: notify local notifications (integration)", () => {
       reason: "unavailable",
       message: "app not started — call app.start() first"
     });
+  });
+
+  it("types what a consumer reads and rejects a reminder without an id", async () => {
+    const app = buildNotifyApp({ runtime: { forceKind: "tauri", forcePlatform: "ios" } });
+
+    expectTypeOf(app.notify.permission()).resolves.toEqualTypeOf<SystemResult<NotifyPermission>>();
+    expectTypeOf(app.notify.pending()).resolves.toEqualTypeOf<
+      SystemResult<readonly PendingNotice[]>
+    >();
+    // @ts-expect-error -- a reminder needs an id: schedule replaces by it and cancel names it
+    await app.notify.schedule({ title: "x", at: 1 });
   });
 });
