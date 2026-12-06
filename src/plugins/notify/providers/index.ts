@@ -25,7 +25,7 @@ export function loadNotifyProvider(ctx: NotifyContext): () => Promise<NotifyProv
   if (ctx.runtime.kind === "tauri") {
     return requirePeer("notification", "@tauri-apps/plugin-notification", async () => {
       const { createTauriNotifyProvider } = await import("./tauri");
-      return createTauriNotifyProvider(ctx.log);
+      return createTauriNotifyProvider(ctx.log, ctx.runtime.platform);
     });
   }
   return () => createWebNotifyProvider(ctx.log);

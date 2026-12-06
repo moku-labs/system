@@ -7,7 +7,7 @@
 import type { LogApi } from "@moku-labs/common";
 import type { SystemResult } from "../../runtime/result";
 import { err, mapThrownToResult, ok, unsupportedProvider } from "../../runtime/result";
-import type { NotifyOptions } from "../types";
+import type { LocalNotice, NotifyOptions, NotifyPermission, PendingNotice } from "../types";
 import type { NotifyProvider } from "./types";
 import { NOTIFY_METHODS } from "./types";
 
@@ -57,6 +57,23 @@ function readNotificationGlobal(): WebNotificationConstructor | undefined {
  */
 function toError(thrown: unknown): Error {
   return thrown instanceof Error ? thrown : new Error(String(thrown));
+}
+
+/**
+ * Map the browser's permission value to the public tri-state — `default` is "not asked yet".
+ *
+ * @param {WebNotificationPermission} permission - `Notification.permission`.
+ * @returns {NotifyPermission} `"granted"`, `"denied"` or `"ask"`.
+ * @example
+ * ```ts
+ * toNotifyPermission("default"); // "ask"
+ * ```
+ */
+function toNotifyPermission(permission: WebNotificationPermission): NotifyPermission {
+  if (permission === "default") {
+    return "ask";
+  }
+  return permission;
 }
 
 /**
@@ -139,6 +156,56 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
         return Promise.resolve(mapThrownToResult(PROVIDER, error));
       }
     },
+
+    /**
+     * Read `Notification.permission` as granted / denied / ask — never prompts.
+     *
+     * @returns {Promise<SystemResult<NotifyPermission>>} The permission state.
+     * @example
+     * ```ts
+     * const r = await provider.permission(); // ok("ask") before the first prompt
+     * ```
+     */
+    permission: (): Promise<SystemResult<NotifyPermission>> =>
+      Promise.resolve(ok(toNotifyPermission(NotificationCtor.permission), PROVIDER)),
+
+    /**
+     * Scheduling is not available in a browser — no validation, always unsupported.
+     *
+     * @param {LocalNotice} _notice - Ignored.
+     * @returns {Promise<SystemResult<void>>} err("web", "unsupported").
+     * @example
+     * ```ts
+     * const r = await provider.schedule(notice); // { ok: false, reason: "unsupported" }
+     * ```
+     */
+    schedule: (_notice: LocalNotice): Promise<SystemResult<void>> =>
+      Promise.resolve(err(PROVIDER, "unsupported")),
+
+    /**
+     * Cancelling is not available in a browser — always unsupported.
+     *
+     * @param {readonly string[]} [_ids] - Ignored.
+     * @returns {Promise<SystemResult<void>>} err("web", "unsupported").
+     * @example
+     * ```ts
+     * const r = await provider.cancel(); // { ok: false, reason: "unsupported" }
+     * ```
+     */
+    cancel: (_ids?: readonly string[]): Promise<SystemResult<void>> =>
+      Promise.resolve(err(PROVIDER, "unsupported")),
+
+    /**
+     * Listing pending reminders is not available in a browser — always unsupported.
+     *
+     * @returns {Promise<SystemResult<readonly PendingNotice[]>>} err("web", "unsupported").
+     * @example
+     * ```ts
+     * const r = await provider.pending(); // { ok: false, reason: "unsupported" }
+     * ```
+     */
+    pending: (): Promise<SystemResult<readonly PendingNotice[]>> =>
+      Promise.resolve(err(PROVIDER, "unsupported")),
 
     /**
      * Teardown — no-op; there is no OS artifact to release for the web provider.

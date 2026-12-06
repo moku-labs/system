@@ -3,10 +3,18 @@
  * shape; no `@tauri-apps` types appear here.
  */
 import type { SystemResult } from "../../runtime/result";
-import type { NotifyOptions } from "../types";
+import type { LocalNotice, NotifyOptions, NotifyPermission, PendingNotice } from "../types";
 
 /** Method names consumed by unsupportedProvider() for absence branches. */
-export const NOTIFY_METHODS = ["isPermissionGranted", "requestPermission", "show"] as const;
+export const NOTIFY_METHODS = [
+  "isPermissionGranted",
+  "requestPermission",
+  "show",
+  "permission",
+  "schedule",
+  "cancel",
+  "pending"
+] as const;
 
 /**
  * Structural notify provider contract (satisfies CapabilityProvider via dispose).
@@ -29,6 +37,14 @@ export type NotifyProvider = {
   requestPermission(): Promise<SystemResult<boolean>>;
   /** Show a notification (never auto-prompts). */
   show(options: NotifyOptions): Promise<SystemResult<void>>;
+  /** Read the permission as granted / denied / ask (never prompts). */
+  permission(): Promise<SystemResult<NotifyPermission>>;
+  /** Schedule a local reminder (Tauri mobile only). */
+  schedule(notice: LocalNotice): Promise<SystemResult<void>>;
+  /** Cancel the given reminders, or every pending one when `ids` is omitted (Tauri mobile only). */
+  cancel(ids?: readonly string[]): Promise<SystemResult<void>>;
+  /** List the reminders this app scheduled that still wait (Tauri mobile only). */
+  pending(): Promise<SystemResult<readonly PendingNotice[]>>;
   /** Teardown (no-op for notify; required by CapabilityProvider — F3). */
   dispose(): Promise<void>;
 };

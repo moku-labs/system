@@ -4,7 +4,14 @@
  */
 import { awaitProvider } from "../runtime/provider";
 import type { SystemResult } from "../runtime/result";
-import type { NotifyApi, NotifyContext, NotifyOptions } from "./types";
+import type {
+  LocalNotice,
+  NotifyApi,
+  NotifyContext,
+  NotifyOptions,
+  NotifyPermission,
+  PendingNotice
+} from "./types";
 
 /**
  * Creates the notify API surface mounted at app.notify.
@@ -68,6 +75,76 @@ export function createNotifyApi(ctx: NotifyContext): NotifyApi {
         return resolved.failure;
       }
       return resolved.provider.show(options);
+    },
+
+    /**
+     * Read the permission as granted / denied / ask. Never prompts.
+     *
+     * @returns {Promise<SystemResult<NotifyPermission>>} The permission state.
+     * @example
+     * ```ts
+     * const r = await api.permission();
+     * ```
+     */
+    permission: async (): Promise<SystemResult<NotifyPermission>> => {
+      const resolved = await awaitProvider(ctx.state, ctx.runtime.kind);
+      if (!resolved.ok) {
+        return resolved.failure;
+      }
+      return resolved.provider.permission();
+    },
+
+    /**
+     * Schedule a local reminder (Tauri mobile only).
+     *
+     * @param {LocalNotice} notice - The reminder.
+     * @returns {Promise<SystemResult<void>>} ok when handed to the OS.
+     * @example
+     * ```ts
+     * const r = await api.schedule({ id: "energy.full", title: "Full", at: Date.now() + 60_000 });
+     * ```
+     */
+    schedule: async (notice: LocalNotice): Promise<SystemResult<void>> => {
+      const resolved = await awaitProvider(ctx.state, ctx.runtime.kind);
+      if (!resolved.ok) {
+        return resolved.failure;
+      }
+      return resolved.provider.schedule(notice);
+    },
+
+    /**
+     * Cancel the given reminders, or every pending one when `ids` is omitted.
+     *
+     * @param {readonly string[]} [ids] - The game's ids.
+     * @returns {Promise<SystemResult<void>>} ok when handed to the OS.
+     * @example
+     * ```ts
+     * await api.cancel(["energy.full"]);
+     * ```
+     */
+    cancel: async (ids?: readonly string[]): Promise<SystemResult<void>> => {
+      const resolved = await awaitProvider(ctx.state, ctx.runtime.kind);
+      if (!resolved.ok) {
+        return resolved.failure;
+      }
+      return resolved.provider.cancel(ids);
+    },
+
+    /**
+     * List the reminders this app scheduled that still wait.
+     *
+     * @returns {Promise<SystemResult<readonly PendingNotice[]>>} The waiting reminders.
+     * @example
+     * ```ts
+     * const r = await api.pending();
+     * ```
+     */
+    pending: async (): Promise<SystemResult<readonly PendingNotice[]>> => {
+      const resolved = await awaitProvider(ctx.state, ctx.runtime.kind);
+      if (!resolved.ok) {
+        return resolved.failure;
+      }
+      return resolved.provider.pending();
     }
   };
 }

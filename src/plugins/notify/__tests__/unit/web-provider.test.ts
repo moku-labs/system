@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOTIFY_METHODS } from "../../providers/types";
 import { createWebNotifyProvider } from "../../providers/web";
-import { createMockLog } from "./test-helpers";
+import { createMockLog, invokeWithDefaults } from "./test-helpers";
 
 /**
  * A minimal fake matching the local structural shape web.ts reads off
@@ -48,8 +48,7 @@ describe("createWebNotifyProvider", () => {
       const provider = await createWebNotifyProvider(createMockLog());
 
       for (const method of NOTIFY_METHODS) {
-        const result =
-          method === "show" ? await provider.show({ title: "t" }) : await provider[method]();
+        const result = await invokeWithDefaults(provider, method);
         expect(result).toEqual({ ok: false, provider: "web", reason: "unsupported" });
       }
     });
