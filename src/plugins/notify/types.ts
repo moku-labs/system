@@ -7,7 +7,7 @@ import type { LogApi } from "@moku-labs/common";
 import type { PluginCtx } from "@moku-labs/core";
 import type { Config } from "../../config";
 import type { ResolutionState } from "../runtime/provider";
-import type { SystemResult } from "../runtime/result";
+import type { JsonValue, SystemResult } from "../runtime/result";
 import type { RuntimeApi } from "../runtime/types";
 import type { NotifyProvider } from "./providers/types";
 
@@ -27,13 +27,61 @@ export type NotifyOptions = {
 };
 
 /**
- * Internal notify state — the resolution slot.
+ * Notification permission as the OS reports it — `"ask"` means the player has not been
+ * asked yet (show your own explainer, then call `requestPermission()`); `"denied"` means
+ * refused (hide the switch, point to the system settings).
  *
  * @example
  * ```ts
- * { provider: null }
+ * const state = await app.notify.permission();
+ * if (state.ok && state.value === "ask") await app.notify.requestPermission();
  * ```
  */
+export type NotifyPermission = "granted" | "denied" | "ask";
+
+/**
+ * A local notification the app schedules for later (mobile only; no tap handling yet).
+ *
+ * @example
+ * ```ts
+ * const notice: LocalNotice = {
+ *   id: "energy.full",
+ *   title: "Energy is full",
+ *   at: Date.now() + 3 * 3_600_000,
+ *   data: { screen: "map" }
+ * };
+ * ```
+ */
+export type LocalNotice = {
+  /** The game's key, e.g. "energy.full". Scheduling the same id again replaces the earlier one. Non-empty. */
+  id: string;
+  /** Title line. Non-empty. */
+  title: string;
+  /** Body text. */
+  body?: string;
+  /** When to show it: epoch milliseconds. Must be a finite number later than Date.now(). Inexact: the OS may deliver minutes late. */
+  at: number;
+  /** Plain JSON stored with the notification (handed back by the later tap slice). */
+  data?: JsonValue;
+};
+
+/**
+ * A reminder the app scheduled that the OS has not shown yet.
+ *
+ * @example
+ * ```ts
+ * const waiting = await app.notify.pending();
+ * const ids = waiting.ok ? waiting.value.map(notice => notice.id) : []; // ["energy.full"]
+ * ```
+ */
+export type PendingNotice = {
+  /** The game's id, as given to schedule(). */
+  id: string;
+  /** When it is due, epoch ms; undefined when the plugin does not report the date. */
+  at: number | undefined;
+};
+
+/** Internal notify state — the resolution slot. */
 export type NotifyState = ResolutionState<NotifyProvider>;
 
 /**
@@ -56,22 +104,112 @@ export type NotifyContext = PluginCtx<Record<string, never>, NotifyState> & {
  */
 export type NotifyApi = {
   /**
-   * Whether notification permission is currently granted.
+   * Whether notification permission is currently granted. Asks the platform on every call
+   * (no cache of ours), so call it again after the player may have changed the setting in
+   * the OS. On Tauri the plugin answers from `window.Notification.permission` when that is
+   * not "default", so a change may not show until the page reloads. A boolean cannot tell
+   * "not asked yet" from "refused": use `permission()` when the difference matters. Never
+   * prompts.
    *
    * @returns {Promise<SystemResult<boolean>>} Granted state.
+   * @example
+   * ```ts
+   * // A settings screen opens: show the switch as on only when permission is granted.
+   * const granted = await app.notify.isPermissionGranted();
+   * // { ok: true, value: false, provider: "tauri" }
+   * ```
    */
   isPermissionGranted: () => Promise<SystemResult<boolean>>;
   /**
-   * Prompt the user for notification permission.
+   * Prompt the user for notification permission. This is the ONLY method that may open
+   * the OS or browser prompt: `show()`, `schedule()` and the reads never do, so call it
+   * from a deliberate tap, after your own explainer. A denied or dismissed prompt is a
+   * returned `ok(false)`, not an error.
    *
    * @returns {Promise<SystemResult<boolean>>} Granted after the prompt.
+   * @example
+   * ```ts
+   * // The player taps "Turn on reminders": ask now, from the tap.
+   * const answer = await app.notify.requestPermission();
+   * // { ok: true, value: true, provider: "tauri" }
+   * ```
    */
   requestPermission: () => Promise<SystemResult<boolean>>;
   /**
-   * Show a notification. Never auto-prompts — err("denied") when permission is not granted.
+   * Show a notification now. Never auto-prompts: when permission is not granted it
+   * answers `err("denied")`, so ask first with `requestPermission()`.
    *
    * @param {NotifyOptions} options - Notification content.
    * @returns {Promise<SystemResult<void>>} ok when displayed.
+   * @example
+   * ```ts
+   * // An export finished while the app is in the background.
+   * const shown = await app.notify.show({ title: "Done", body: "Export finished." });
+   * // { ok: true, value: undefined, provider: "tauri" }
+   * ```
    */
   show: (options: NotifyOptions) => Promise<SystemResult<void>>;
+  /**
+   * Read the notification permission without prompting. Tell "not asked yet" (`"ask"`)
+   * from "refused" (`"denied"`), which the boolean `isPermissionGranted()` cannot.
+   *
+   * @returns {Promise<SystemResult<NotifyPermission>>} `"granted"`, `"denied"` or `"ask"`.
+   * @example
+   * ```ts
+   * const state = await app.notify.permission();
+   * if (state.ok && state.value === "ask") {
+   *   showOwnExplainer(); // then, from a tap: app.notify.requestPermission()
+   * } else if (state.ok && state.value === "denied") {
+   *   hideReminderSwitch();
+   * }
+   * ```
+   */
+  permission: () => Promise<SystemResult<NotifyPermission>>;
+  /**
+   * Schedule a local reminder the OS shows later, app open or closed (Tauri mobile only;
+   * `unsupported` on desktop and web). Never prompts: `err("denied")` without permission.
+   * The same `id` again replaces the earlier reminder. `ok` means handed to the OS, not
+   * delivered; delivery time is inexact (minutes late is normal).
+   *
+   * @param {LocalNotice} notice - The reminder: id, title, optional body and data, and `at` (epoch ms, in the future).
+   * @returns {Promise<SystemResult<void>>} ok when handed to the OS.
+   * @example
+   * ```ts
+   * const r = await app.notify.schedule({
+   *   id: "energy.full",
+   *   title: "Energy is full",
+   *   at: Date.now() + 3 * 3_600_000,
+   *   data: { screen: "map" }
+   * });
+   * if (!r.ok && r.reason === "denied") showOwnExplainer();
+   * ```
+   */
+  schedule: (notice: LocalNotice) => Promise<SystemResult<void>>;
+  /**
+   * Take back reminders: the given ids, or every pending one of the app when `ids` is
+   * omitted. An empty array does nothing. Tauri mobile only.
+   *
+   * @param {readonly string[]} [ids] - The game's ids; omit to cancel every pending reminder.
+   * @returns {Promise<SystemResult<void>>} ok when handed to the OS.
+   * @example
+   * ```ts
+   * await app.notify.cancel(["energy.full"]); // one reminder
+   * await app.notify.cancel(); // every pending reminder of the app
+   * ```
+   */
+  cancel: (ids?: readonly string[]) => Promise<SystemResult<void>>;
+  /**
+   * List the reminders this app scheduled that still wait. A reminder the OS already
+   * showed drops out by itself. Tauri mobile only.
+   *
+   * @returns {Promise<SystemResult<readonly PendingNotice[]>>} The waiting reminders, with the game's own ids.
+   * @example
+   * ```ts
+   * const at = Date.now() + 3_600_000;
+   * await app.notify.schedule({ id: "energy.full", title: "Energy is full", at });
+   * const waiting = await app.notify.pending();
+   * // waiting.ok && waiting.value => [{ id: "energy.full", at }]  (the same `at` as scheduled)
+   * ```
+   */
+  pending: () => Promise<SystemResult<readonly PendingNotice[]>>;
 };

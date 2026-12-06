@@ -7,11 +7,12 @@
 import type { LogApi } from "@moku-labs/common";
 import type { SystemResult } from "../../runtime/result";
 import { err, mapThrownToResult, ok, unsupportedProvider } from "../../runtime/result";
-import type { NotifyOptions } from "../types";
+import type { LocalNotice, NotifyOptions, NotifyPermission, PendingNotice } from "../types";
 import type { NotifyProvider } from "./types";
 import { NOTIFY_METHODS } from "./types";
 
 const PROVIDER = "web";
+const MOBILE_ONLY = "scheduling is mobile-only";
 
 /**
  * Structural, local mirror of the DOM `NotificationPermission` union. Declared locally
@@ -37,7 +38,7 @@ type WebNotificationConstructor = {
  * @returns {WebNotificationConstructor | undefined} The Notification constructor, or undefined.
  * @example
  * ```ts
- * const NotificationCtor = readNotificationGlobal();
+ * readNotificationGlobal(); // undefined during SSR
  * ```
  */
 function readNotificationGlobal(): WebNotificationConstructor | undefined {
@@ -52,11 +53,28 @@ function readNotificationGlobal(): WebNotificationConstructor | undefined {
  * @returns {Error} The thrown value as an Error, wrapping non-Error throws.
  * @example
  * ```ts
- * catch (error) { log.error("notify:web-show-failed", undefined, toError(error)); }
+ * toError("boom").message; // "boom"
  * ```
  */
 function toError(thrown: unknown): Error {
   return thrown instanceof Error ? thrown : new Error(String(thrown));
+}
+
+/**
+ * Map the browser's permission value to the public tri-state — `default` is "not asked yet".
+ *
+ * @param {WebNotificationPermission} permission - `Notification.permission`.
+ * @returns {NotifyPermission} `"granted"`, `"denied"` or `"ask"`.
+ * @example
+ * ```ts
+ * toNotifyPermission("default"); // "ask"
+ * ```
+ */
+function toNotifyPermission(permission: WebNotificationPermission): NotifyPermission {
+  if (permission === "default") {
+    return "ask";
+  }
+  return permission;
 }
 
 /**
@@ -68,7 +86,8 @@ function toError(thrown: unknown): Error {
  *   all-unsupported stand-in when the global is absent.
  * @example
  * ```ts
- * const provider = await createWebNotifyProvider(log);
+ * const provider = await createWebNotifyProvider(ctx.log);
+ * await provider.permission(); // { ok: true, value: "ask", provider: "web" }
  * ```
  */
 export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvider> {
@@ -84,7 +103,7 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
      * @returns {Promise<SystemResult<boolean>>} Granted state.
      * @example
      * ```ts
-     * const r = await provider.isPermissionGranted();
+     * await provider.isPermissionGranted(); // { ok: true, value: false, provider: "web" }
      * ```
      */
     isPermissionGranted: (): Promise<SystemResult<boolean>> =>
@@ -99,7 +118,7 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
      * @returns {Promise<SystemResult<boolean>>} Granted after the prompt.
      * @example
      * ```ts
-     * const r = await provider.requestPermission();
+     * await provider.requestPermission(); // { ok: true, value: true, provider: "web" }
      * ```
      */
     requestPermission: async (): Promise<SystemResult<boolean>> => {
@@ -120,7 +139,8 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
      * @returns {Promise<SystemResult<void>>} ok when displayed.
      * @example
      * ```ts
-     * const r = await provider.show({ title: "Done" });
+     * await provider.show({ title: "Done", body: "Export finished." });
+     * // { ok: true, value: undefined, provider: "web" }
      * ```
      */
     show: (options: NotifyOptions): Promise<SystemResult<void>> => {
@@ -141,12 +161,63 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
     },
 
     /**
+     * Read `Notification.permission` as granted / denied / ask — never prompts.
+     *
+     * @returns {Promise<SystemResult<NotifyPermission>>} The permission state.
+     * @example
+     * ```ts
+     * await provider.permission(); // { ok: true, value: "ask", provider: "web" }
+     * ```
+     */
+    permission: (): Promise<SystemResult<NotifyPermission>> =>
+      Promise.resolve(ok(toNotifyPermission(NotificationCtor.permission), PROVIDER)),
+
+    /**
+     * Scheduling is not available in a browser — no validation, always unsupported.
+     *
+     * @param {LocalNotice} _notice - Ignored.
+     * @returns {Promise<SystemResult<void>>} err("web", "unsupported").
+     * @example
+     * ```ts
+     * await provider.schedule({ id: "energy.full", title: "Energy is full", at: Date.now() + 3_600_000 });
+     * // { ok: false, reason: "unsupported", provider: "web" }
+     * ```
+     */
+    schedule: (_notice: LocalNotice): Promise<SystemResult<void>> =>
+      Promise.resolve(err(PROVIDER, "unsupported", MOBILE_ONLY)),
+
+    /**
+     * Cancelling is not available in a browser — always unsupported.
+     *
+     * @param {readonly string[]} [_ids] - Ignored.
+     * @returns {Promise<SystemResult<void>>} err("web", "unsupported").
+     * @example
+     * ```ts
+     * await provider.cancel(["energy.full"]); // { ok: false, reason: "unsupported", provider: "web" }
+     * ```
+     */
+    cancel: (_ids?: readonly string[]): Promise<SystemResult<void>> =>
+      Promise.resolve(err(PROVIDER, "unsupported", MOBILE_ONLY)),
+
+    /**
+     * Listing pending reminders is not available in a browser — always unsupported.
+     *
+     * @returns {Promise<SystemResult<readonly PendingNotice[]>>} err("web", "unsupported").
+     * @example
+     * ```ts
+     * await provider.pending(); // { ok: false, reason: "unsupported", provider: "web" }
+     * ```
+     */
+    pending: (): Promise<SystemResult<readonly PendingNotice[]>> =>
+      Promise.resolve(err(PROVIDER, "unsupported", MOBILE_ONLY)),
+
+    /**
      * Teardown — no-op; there is no OS artifact to release for the web provider.
      *
      * @returns {Promise<void>} Resolves immediately.
      * @example
      * ```ts
-     * await provider.dispose();
+     * await provider.dispose(); // resolves immediately; nothing to release
      * ```
      */
     dispose: (): Promise<void> => Promise.resolve()

@@ -10,6 +10,10 @@ const createFakeProvider = (overrides?: Partial<NotifyProvider>): NotifyProvider
   isPermissionGranted: vi.fn(async () => ok(true, "web")),
   requestPermission: vi.fn(async () => ok(true, "web")),
   show: vi.fn(async () => ok(undefined, "web")),
+  permission: vi.fn(async () => ok("granted" as const, "web")),
+  schedule: vi.fn(async () => ok(undefined, "web")),
+  cancel: vi.fn(async () => ok(undefined, "web")),
+  pending: vi.fn(async () => ok([], "web")),
   dispose: vi.fn(async () => undefined),
   ...overrides
 });

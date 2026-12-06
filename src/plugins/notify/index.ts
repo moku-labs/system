@@ -1,6 +1,6 @@
 /**
- * Complex tier — OS/browser notifications (core trio; explicit permission flow, show()
- * never auto-prompts).
+ * Complex tier — OS/browser notifications (core trio + local scheduled notifications on
+ * mobile; explicit permission flow, show() and schedule() never auto-prompt).
  *
  * @see README.md
  */
