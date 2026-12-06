@@ -185,9 +185,11 @@ export async function createTauriNotifyProvider(
 
   return {
     /**
-     * Whether notification permission is currently granted. Always reads through to the
-     * plugin and refreshes the cache — this is the caller's way to pick up a permission
-     * the user changed in OS settings while the app was running.
+     * Whether notification permission is currently granted. Asks the plugin on every call
+     * (no cache of ours) and refreshes the cache, so it is the caller's way to pick up a
+     * permission the user changed in OS settings. The plugin itself answers from
+     * `window.Notification.permission` when that is not "default", so a change may not
+     * show until the page reloads.
      *
      * @returns {Promise<SystemResult<boolean>>} Granted state.
      * @example
@@ -227,7 +229,8 @@ export async function createTauriNotifyProvider(
     },
 
     /**
-     * Show a notification. Checks the granted state itself — never calls
+     * Show a notification. Probes `window.Notification` first (the plugin's permission read
+     * dereferences it), then checks the granted state itself — never calls
      * requestPermission() — so this method can never trigger the OS prompt. A
      * not-granted answer is re-read on every call, so a permission the user grants in
      * OS settings mid-session is picked up without restarting the app. The synchronous
@@ -244,12 +247,13 @@ export async function createTauriNotifyProvider(
      */
     show: async (options: NotifyOptions): Promise<SystemResult<void>> => {
       try {
+        // Probe first: the plugin's permission read dereferences window.Notification.
+        if (!hasNotificationConstructor()) {
+          return err(PROVIDER, "unavailable", NO_WEBVIEW_NOTIFICATION);
+        }
         const granted = await readGranted();
         if (!granted) {
           return err(PROVIDER, "denied", NOT_GRANTED);
-        }
-        if (!hasNotificationConstructor()) {
-          return err(PROVIDER, "unavailable", NO_WEBVIEW_NOTIFICATION);
         }
         sendNotification(options);
         return ok(undefined, PROVIDER);
@@ -283,9 +287,9 @@ export async function createTauriNotifyProvider(
 
     /**
      * Schedule a local reminder (mobile only). Desktop → unsupported before any plugin
-     * call; invalid fields → error; no permission → denied (never prompts). The earlier
-     * reminder with the same id is cancelled first, only after the webview is known to
-     * be able to show notifications. `ok` means handed to the OS.
+     * call; invalid fields → error; no `window.Notification` → unavailable; no permission →
+     * denied (never prompts). The earlier reminder with the same id is cancelled first,
+     * only after both checks passed. `ok` means handed to the OS.
      *
      * @param {LocalNotice} notice - The reminder.
      * @returns {Promise<SystemResult<void>>} ok when handed to the OS.
@@ -306,12 +310,13 @@ export async function createTauriNotifyProvider(
       }
 
       try {
-        // Require permission (never prompt) and a webview that can show the notification.
-        if (!(await readGranted())) {
-          return err(PROVIDER, "denied", NOT_GRANTED);
-        }
+        // A webview that can show the notification, then permission (never prompt). The probe
+        // goes first: the plugin's permission read dereferences window.Notification.
         if (!hasNotificationConstructor()) {
           return err(PROVIDER, "unavailable", NO_WEBVIEW_NOTIFICATION);
+        }
+        if (!(await readGranted())) {
+          return err(PROVIDER, "denied", NOT_GRANTED);
         }
 
         // Replace any earlier reminder with this id: replace-by-id is not verified for

@@ -104,10 +104,12 @@ export type NotifyContext = PluginCtx<Record<string, never>, NotifyState> & {
  */
 export type NotifyApi = {
   /**
-   * Whether notification permission is currently granted. Reads through to the platform
-   * every time (no stale answer), so call it again after the player may have changed the
-   * setting in the OS. A boolean cannot tell "not asked yet" from "refused": use
-   * `permission()` when the difference matters. Never prompts.
+   * Whether notification permission is currently granted. Asks the platform on every call
+   * (no cache of ours), so call it again after the player may have changed the setting in
+   * the OS. On Tauri the plugin answers from `window.Notification.permission` when that is
+   * not "default", so a change may not show until the page reloads. A boolean cannot tell
+   * "not asked yet" from "refused": use `permission()` when the difference matters. Never
+   * prompts.
    *
    * @returns {Promise<SystemResult<boolean>>} Granted state.
    * @example
@@ -203,9 +205,10 @@ export type NotifyApi = {
    * @returns {Promise<SystemResult<readonly PendingNotice[]>>} The waiting reminders, with the game's own ids.
    * @example
    * ```ts
-   * await app.notify.schedule({ id: "energy.full", title: "Energy is full", at: 1767225600000 });
+   * const at = Date.now() + 3_600_000;
+   * await app.notify.schedule({ id: "energy.full", title: "Energy is full", at });
    * const waiting = await app.notify.pending();
-   * // waiting.ok && waiting.value => [{ id: "energy.full", at: 1767225600000 }]
+   * // waiting.ok && waiting.value => [{ id: "energy.full", at }]  (the same `at` as scheduled)
    * ```
    */
   pending: () => Promise<SystemResult<readonly PendingNotice[]>>;

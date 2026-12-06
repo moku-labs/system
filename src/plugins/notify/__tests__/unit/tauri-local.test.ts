@@ -306,6 +306,21 @@ describe("tauri schedule()", () => {
     expect(mockSendNotification).not.toHaveBeenCalled();
   });
 
+  it("with the real plugin's permission read (it dereferences window.Notification), an absent constructor is 'unavailable', not 'error', and cancels nothing", async () => {
+    vi.stubGlobal("window", {});
+    mockIsPermissionGranted.mockImplementation(async () => {
+      const scope = globalThis as unknown as { window: { Notification: { permission: string } } };
+      return scope.window.Notification.permission === "granted";
+    });
+    const provider = await mobileProvider();
+
+    const result = await provider.schedule(notice());
+
+    expect(result.ok ? undefined : result.reason).toBe("unavailable");
+    expect(mockCancel).not.toHaveBeenCalled();
+    expect(mockSendNotification).not.toHaveBeenCalled();
+  });
+
   it("a sendNotification throw maps to 'error', is logged, and leaves no id-table entry", async () => {
     mockSendNotification.mockImplementation(() => {
       throw new Error("send failed");

@@ -52,13 +52,14 @@ Local reminders (mobile). `permission()` tells "not asked yet" from "refused", w
 const state = await system.notify.permission(); // ok("ask") before the first prompt
 if (state.ok && state.value === "ask") await system.notify.requestPermission(); // after your own explainer
 
+const at = Date.now() + 3 * 3_600_000;
 await system.notify.schedule({
   id: "energy.full",
   title: "Energy is full",
-  at: Date.now() + 3 * 3_600_000,
+  at,
   data: { screen: "map" }
 });
-await system.notify.pending(); // ok([{ id: "energy.full", at: 1767225600000 }])
+await system.notify.pending(); // ok([{ id: "energy.full", at }]) — the same `at` as scheduled
 await system.notify.cancel(["energy.full"]); // one reminder
 await system.notify.cancel(); // every pending reminder of the app
 ```
@@ -143,7 +144,9 @@ exactly what the user flips in OS settings while the app runs. So a `false` answ
 cached — the next `show()` reads through again and starts working the moment the user grants
 permission, with no restart and no explicit `isPermissionGranted()` call. `requestPermission()`
 replaces the cache with the prompt's answer (a non-granted answer clears it),
-`isPermissionGranted()` always reads through and refreshes it, and a thrown read is never cached.
+`isPermissionGranted()` asks the plugin on every call and refreshes it (the plugin itself answers from
+`window.Notification.permission` when that is not `"default"`, so a change made in OS settings may not
+show until the page reloads), and a thrown read is never cached.
 The web provider needs no cache — `Notification.permission` is a synchronous property.
 
 ### Local notifications: what to know
@@ -159,6 +162,9 @@ The web provider needs no cache — `Notification.permission` is a synchronous p
 - **iOS timezone issue.** The plugin passes the date through with a known timezone bug on iOS
   (tauri-apps/plugins-workspace #3256); check a reminder across a timezone change on a device before
   you rely on its exact wall-clock time.
+- **iOS `pending()` date is unverified.** How iOS returns `schedule.at.date` from `pending()` (an ISO
+  string or seconds since 2001) has not been checked on a device; `at` may be `undefined` or wrong there
+  until it is.
 - **Numeric id and collisions.** The plugin wants a 32-bit integer id (Android keeps an `Int`), so your
   string `id` is mapped with FNV-1a 32-bit over its UTF-16 code units, masked to 31 bits (`0` becomes
   `1`) — deterministic across launches and platforms (`numericId` in `providers/ids.ts`, not exported
@@ -193,7 +199,7 @@ None — `notify` is pure request/response (`isPermissionGranted`/`requestPermis
 | Availability probe | none (import failure → `"unavailable"`); `schedule()` and `show()` probe `window.Notification` | factory-time feature probe; absent global → all methods `"unsupported"` |
 | Permission read | `isPermissionGranted()` plugin call; only a **granted** answer is cached | `Notification.permission === "granted"` (a synchronous property read) |
 | Prompt | `requestPermission()` plugin call (returned value mapped to `ok(boolean)`, and it refreshes the cache) | `Notification.requestPermission()` (returned value mapped to `ok(boolean)`) |
-| `show()` guard | the cached granted state, re-read while not granted, then a `window.Notification` presence probe, then `sendNotification(options)` | reads `Notification.permission` before `new Notification(title, { body })` |
+| `show()` guard | a `window.Notification` presence probe first (the plugin's permission read dereferences it), then the cached granted state (re-read while not granted), then `sendNotification(options)` | reads `Notification.permission` before `new Notification(title, { body })` |
 | `permission()` | plugin `isPermissionGranted()` read as `boolean \| null \| undefined`: `true` → `"granted"`, `false` → `"denied"`, `null` (mobile "not asked yet") → `"ask"` | `Notification.permission`: `granted` / `denied` / `default` → `"ask"` |
 | `schedule()` / `cancel()` / `pending()` | mobile only (`ios` / `android`); `unsupported` on desktop | always `unsupported` |
 | `dispose()` | no-op | no-op |

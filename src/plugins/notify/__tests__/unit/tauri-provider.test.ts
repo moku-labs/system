@@ -173,6 +173,21 @@ describe("createTauriNotifyProvider", () => {
     expect(mockSendNotification).not.toHaveBeenCalled();
   });
 
+  it("show — the real plugin's permission read dereferences window.Notification: absent still answers 'unavailable', not 'error'", async () => {
+    vi.stubGlobal("window", {});
+    // Like the real plugin: `window.Notification.permission` throws a TypeError when the constructor is absent.
+    mockIsPermissionGranted.mockImplementation(async () => {
+      const scope = globalThis as unknown as { window: { Notification: { permission: string } } };
+      return scope.window.Notification.permission === "granted";
+    });
+    const provider = await createTauriNotifyProvider(createMockLog());
+
+    const result = await provider.show({ title: "Done" });
+
+    expect(result.ok ? undefined : result.reason).toBe("unavailable");
+    expect(mockSendNotification).not.toHaveBeenCalled();
+  });
+
   it("show — no window global at all (SSR): returns 'unavailable'", async () => {
     vi.unstubAllGlobals();
     const provider = await createTauriNotifyProvider(createMockLog());
