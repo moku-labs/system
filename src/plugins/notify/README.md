@@ -104,7 +104,7 @@ All methods are mounted at `app.notify` and return `Promise<SystemResult<...>>`.
 | `schedule` | `(notice: LocalNotice) => Promise<SystemResult<void>>` | Schedules a local reminder (**Tauri mobile only**). `err("denied")` without permission — **never prompts**. The same `id` again replaces the earlier reminder. |
 | `cancel` | `(ids?: readonly string[]) => Promise<SystemResult<void>>` | Takes back the given reminders, or **every** pending reminder of the app when `ids` is omitted. `[]` does nothing. Tauri mobile only. |
 | `pending` | `() => Promise<SystemResult<readonly PendingNotice[]>>` | The reminders scheduled through this API that still wait, with your own ids. Tauri mobile only. |
-| `takeTap` | `() => Promise<SystemResult<TappedNotice \| null>>` | The tap the player made on a reminder, **once**: a second call answers `ok(null)`. `ok(null)` also when nothing was tapped. Tauri mobile only. |
+| `takeTap` | `() => Promise<SystemResult<TappedNotice \| null>>` | The tap the player made on a reminder, **once**: a second call answers `ok(null)` unless the player tapped again. `ok(null)` also when nothing was tapped. Tauri mobile only. |
 | `onTap` | `(fn: (tap: TappedNotice) => void) => () => void` | Calls `fn` with every tap, each tap once. Synchronous, never throws; returns an idempotent `off()`. May be called before `app.start()`. Inert on web and desktop. |
 
 ```ts
@@ -229,10 +229,11 @@ The web provider needs no cache — `Notification.permission` is a synchronous p
   `app.start()` (or in another plugin's `onStart`) still gets the cold-start tap (D-TAP-2).
 - **Every listener gets the tap.** A tap goes to every listener subscribed at that moment; one that
   throws is logged (`notify:tap-listener-failed`) and does not stop the others.
-- **A tap is never dropped on the floor.** Native forgets a tap the moment it is taken, so a take that
-  lands after the last `off()` (the listener left while the take was in flight, or
-  `const off = onTap(fn); off();`) keeps the tap in notify state (the latest one). The next listener
-  gets it, or the next `takeTap()` answers it without asking native: once either way.
+- **A tap taken with no listener left is kept.** Native forgets a tap the moment it is taken, so a take
+  that lands after the last `off()` (the listener left while the take was in flight, or
+  `const off = onTap(fn); off();`) keeps the tap in notify state. The next listener gets it, or the
+  next `takeTap()` answers it without asking native: once either way. Like native, notify keeps only
+  the latest tap: if two different taps land in one listener gap, the older one is replaced.
 - **A take in flight at `app.stop()` still lands.** Its tap goes to the listeners still subscribed
   (they survive stop), or is kept as above. `onTap` starts no new take while the app is stopped.
 - **`takeTap()` and `onTap()` race fairly.** Whichever take reaches native first gets the tap; the other

@@ -250,7 +250,7 @@ export type NotifyApi = {
   pending: () => Promise<SystemResult<readonly PendingNotice[]>>;
   /**
    * Take the tap the player made on a local reminder, once: native hands it back and forgets
-   * it, so a second call answers `ok(null)`. `ok(null)` also when nothing was tapped, or the
+   * it, so a second call answers `ok(null)` unless the player tapped again. `ok(null)` also when nothing was tapped, or the
    * tapped reminder was not scheduled through this API. Tauri mobile only: `unsupported` on
    * desktop and web. Never throws. A tap `onTap()` took when its last listener had just left
    * is kept and answered here first, once. Prefer `onTap()`, which takes the tap at every moment
