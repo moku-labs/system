@@ -1,6 +1,6 @@
 import type { ExpectChain, LogApi, LogEntry } from "@moku-labs/common";
 import { vi } from "vitest";
-import type { SystemResult } from "../../../runtime/result";
+import type { JsonValue, SystemResult } from "../../../runtime/result";
 import type { NOTIFY_METHODS, NotifyProvider } from "../../providers/types";
 
 /**
@@ -54,6 +54,81 @@ export function createFakeStorage(seed: Record<string, string> = {}): {
     }
   };
   return { storage, data };
+}
+
+/** The two values the tests put in `document.visibilityState`. */
+export type TestVisibility = "visible" | "hidden";
+
+/**
+ * Fake `document`: only what the tap watch reads, plus test controls. Listeners live in a
+ * Set, so adding the same listener twice keeps one, as the DOM does.
+ */
+export type FakeDocument = {
+  visibilityState: TestVisibility;
+  addEventListener: (type: string, listener: () => void) => void;
+  removeEventListener: (type: string, listener: () => void) => void;
+  /** Set the state, then fire `visibilitychange`, as a webview does on the way to or from the background. */
+  setVisibility: (state: TestVisibility) => void;
+  /** How many `visibilitychange` listeners are attached right now. */
+  listenerCount: () => number;
+};
+
+/**
+ * Build a fake document in the given visibility state (default: visible).
+ *
+ * @param {TestVisibility} [initial] - The starting `visibilityState`.
+ * @returns {FakeDocument} The fake and its controls.
+ */
+export function createFakeDocument(initial: TestVisibility = "visible"): FakeDocument {
+  const listeners = new Set<() => void>();
+
+  const fake: FakeDocument = {
+    visibilityState: initial,
+    addEventListener: vi.fn((type: string, listener: () => void) => {
+      if (type === "visibilitychange") {
+        listeners.add(listener);
+      }
+    }),
+    removeEventListener: vi.fn((type: string, listener: () => void) => {
+      if (type === "visibilitychange") {
+        listeners.delete(listener);
+      }
+    }),
+    setVisibility: (state: TestVisibility) => {
+      fake.visibilityState = state;
+      for (const listener of listeners) {
+        listener();
+      }
+    },
+    listenerCount: () => listeners.size
+  };
+
+  return fake;
+}
+
+/** A tap as native `take_tap` holds it (the shape of an `actionPerformed` event). */
+export type HeldTap = {
+  actionId: string;
+  notification: { id: number; extra?: { mokuId?: string; data?: JsonValue } };
+};
+
+/**
+ * Build the tap native holds after the player tapped a reminder.
+ *
+ * @param {number} n - The numeric notification id.
+ * @param {HeldTap["notification"]["extra"]} [extra] - The `extra` the reminder was sent with.
+ * @returns {HeldTap} The held tap.
+ */
+export function heldTap(n: number, extra?: HeldTap["notification"]["extra"]): HeldTap {
+  return {
+    actionId: "tap",
+    notification: extra === undefined ? { id: n } : { id: n, extra }
+  };
+}
+
+/** Let every pending promise chain run (a macrotask runs after the microtask queue drains). */
+export async function flush(): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, 0));
 }
 
 /**

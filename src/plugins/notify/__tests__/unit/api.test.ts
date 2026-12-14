@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { err, ok } from "../../../runtime/result";
 import { createNotifyApi } from "../../api";
 import type { NotifyProvider } from "../../providers/types";
+import { createNotifyState } from "../../state";
 import type { NotifyContext, NotifyState } from "../../types";
 import { createMockLog } from "./test-helpers";
 
@@ -14,14 +15,15 @@ const createFakeProvider = (overrides?: Partial<NotifyProvider>): NotifyProvider
   schedule: vi.fn(async () => ok(undefined, "web")),
   cancel: vi.fn(async () => ok(undefined, "web")),
   pending: vi.fn(async () => ok([], "web")),
+  // eslint-disable-next-line unicorn/no-null -- the public "no tap" value
+  takeTap: vi.fn(async () => ok(null, "web")),
   dispose: vi.fn(async () => undefined),
   ...overrides
 });
 
 const createMockCtx = (overrides?: Partial<NotifyContext>): NotifyContext => ({
   config: {},
-  // eslint-disable-next-line unicorn/no-null -- NotifyState.provider is typed `Promise<...> | null` (seam contract)
-  state: overrides?.state ?? { provider: null },
+  state: overrides?.state ?? createNotifyState(),
   emit: overrides?.emit ?? vi.fn(),
   global: overrides?.global ?? {},
   runtime: overrides?.runtime ?? { kind: "web", platform: "unknown" },
@@ -57,7 +59,10 @@ describe("createNotifyApi", () => {
       const provider = createFakeProvider({
         isPermissionGranted: vi.fn(async () => ok(false, "web"))
       });
-      const state: NotifyState = { provider: Promise.resolve({ ok: true, provider }) };
+      const state: NotifyState = {
+        ...createNotifyState(),
+        provider: Promise.resolve({ ok: true, provider })
+      };
       const ctx = createMockCtx({ state });
       const api = createNotifyApi(ctx);
 
@@ -69,7 +74,10 @@ describe("createNotifyApi", () => {
 
     it("requestPermission delegates to the resolved provider", async () => {
       const provider = createFakeProvider();
-      const state: NotifyState = { provider: Promise.resolve({ ok: true, provider }) };
+      const state: NotifyState = {
+        ...createNotifyState(),
+        provider: Promise.resolve({ ok: true, provider })
+      };
       const ctx = createMockCtx({ state });
       const api = createNotifyApi(ctx);
 
@@ -81,7 +89,10 @@ describe("createNotifyApi", () => {
 
     it("show delegates to the resolved provider with the options", async () => {
       const provider = createFakeProvider();
-      const state: NotifyState = { provider: Promise.resolve({ ok: true, provider }) };
+      const state: NotifyState = {
+        ...createNotifyState(),
+        provider: Promise.resolve({ ok: true, provider })
+      };
       const ctx = createMockCtx({ state });
       const api = createNotifyApi(ctx);
 
@@ -95,7 +106,10 @@ describe("createNotifyApi", () => {
       const provider = createFakeProvider({
         show: vi.fn(async () => err("web", "denied", "notification permission not granted"))
       });
-      const state: NotifyState = { provider: Promise.resolve({ ok: true, provider }) };
+      const state: NotifyState = {
+        ...createNotifyState(),
+        provider: Promise.resolve({ ok: true, provider })
+      };
       const ctx = createMockCtx({ state });
       const api = createNotifyApi(ctx);
 
@@ -113,7 +127,10 @@ describe("createNotifyApi", () => {
   describe("pre-failed resolution pass-through", () => {
     it("returns the stored failure without calling the provider factory again", async () => {
       const failure = err("web", "unavailable", "boom");
-      const state: NotifyState = { provider: Promise.resolve({ ok: false, failure }) };
+      const state: NotifyState = {
+        ...createNotifyState(),
+        provider: Promise.resolve({ ok: false, failure })
+      };
       const ctx = createMockCtx({ state });
       const api = createNotifyApi(ctx);
 
@@ -124,7 +141,10 @@ describe("createNotifyApi", () => {
 
     it("show returns the stored failure", async () => {
       const failure = err("web", "unavailable", "boom");
-      const state: NotifyState = { provider: Promise.resolve({ ok: false, failure }) };
+      const state: NotifyState = {
+        ...createNotifyState(),
+        provider: Promise.resolve({ ok: false, failure })
+      };
       const ctx = createMockCtx({ state });
       const api = createNotifyApi(ctx);
 

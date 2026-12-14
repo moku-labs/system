@@ -3,15 +3,15 @@
 > Complex plugin — OS/browser notifications (Tauri plugin-notification / Web Notification API) behind the SystemResult contract.
 
 The v1 core trio — `isPermissionGranted` / `requestPermission` / `show` — plus **local scheduled
-notifications** for mobile games: `permission` / `schedule` / `cancel` / `pending`. Local only, **no tap
-handling yet**, no remote push; channels, actions and the rest of the plugin's mobile surface are out
-of scope. Permission flow is **explicit by contract**: `show()` and `schedule()`
+notifications** for mobile games: `permission` / `schedule` / `cancel` / `pending`, and the player's
+**tap** on a reminder handed back once: `takeTap` / `onTap`. Local only, no remote push; channels,
+actions and the rest of the plugin's mobile surface are out of scope. Permission flow is **explicit by contract**: `show()` and `schedule()`
 NEVER prompt. If permission is not currently granted it returns `err("denied")` immediately —
 the app must call `requestPermission()` deliberately (typically from a user gesture). This prevents
 the anti-pattern of a silent OS prompt firing from a render path.
 
-- **Tauri provider** (`providers/tauri.ts`) — `@tauri-apps/plugin-notification`, imported lazily
-  inside the factory body. `show()` checks `isPermissionGranted()` itself (never
+- **Tauri provider** (`providers/tauri.ts`) — `@tauri-apps/plugin-notification` (and
+  `@tauri-apps/api/core` for the native `take_tap` command), imported lazily inside the factory body. `show()` checks `isPermissionGranted()` itself (never
   `requestPermission()`), so it can never trigger the native prompt. Scheduling, cancelling and
   `pending()` work on **Tauri mobile only** (`ctx.runtime.platform` `ios` / `android`); the provider
   receives the platform when it is built.
@@ -64,6 +64,21 @@ await system.notify.cancel(["energy.full"]); // one reminder
 await system.notify.cancel(); // every pending reminder of the app
 ```
 
+Taps (mobile). Subscribe once, early — before or in your plugin's `onStart` — and the tap that
+launched the app arrives too:
+
+```ts
+// onStart of the game's reminders plugin
+const off = system.notify.onTap(tap => {
+  // tap: { id: "scents.charged", data: { kind: "scents" } }
+  openScreenFor(tap.id);
+});
+// onStop: off();
+
+const first = await system.notify.takeTap();
+// { ok: true, value: { id: "energy.full", data: { kind: "energy" } }, provider: "tauri" } or value: null
+```
+
 Islands branch on the typed absence/denial, never on the runtime:
 
 ```ts
@@ -88,6 +103,8 @@ All methods are mounted at `app.notify` and return `Promise<SystemResult<...>>`.
 | `schedule` | `(notice: LocalNotice) => Promise<SystemResult<void>>` | Schedules a local reminder (**Tauri mobile only**). `err("denied")` without permission — **never prompts**. The same `id` again replaces the earlier reminder. |
 | `cancel` | `(ids?: readonly string[]) => Promise<SystemResult<void>>` | Takes back the given reminders, or **every** pending reminder of the app when `ids` is omitted. `[]` does nothing. Tauri mobile only. |
 | `pending` | `() => Promise<SystemResult<readonly PendingNotice[]>>` | The reminders scheduled through this API that still wait, with your own ids. Tauri mobile only. |
+| `takeTap` | `() => Promise<SystemResult<TappedNotice \| null>>` | The tap the player made on a reminder, **once**: a second call answers `ok(null)`. `ok(null)` also when nothing was tapped. Tauri mobile only. |
+| `onTap` | `(fn: (tap: TappedNotice) => void) => () => void` | Calls `fn` with every tap, each tap once. Synchronous, never throws; returns an idempotent `off()`. May be called before `app.start()`. Inert on web and desktop. |
 
 ```ts
 type NotifyOptions = {
@@ -102,7 +119,12 @@ type LocalNotice = {
   title: string; // non-empty
   body?: string;
   at: number; // epoch ms, finite, later than Date.now(); delivery is inexact
-  data?: JsonValue; // stored with the notification for the later tap slice
+  data?: JsonValue; // stored with the notification; handed back as TappedNotice.data on a tap
+};
+
+type TappedNotice = {
+  id: string; // your id, as given to schedule()
+  data: JsonValue | undefined; // the data given to schedule(); undefined when it had none
 };
 
 type PendingNotice = {
@@ -111,7 +133,7 @@ type PendingNotice = {
 };
 ```
 
-`NotifyPermission`, `LocalNotice` and `PendingNotice` are exported through the `Notify` namespace
+`NotifyPermission`, `LocalNotice`, `PendingNotice` and `TappedNotice` are exported through the `Notify` namespace
 (`Notify.LocalNotice`, …).
 
 ### SystemResult semantics
@@ -132,6 +154,10 @@ type PendingNotice = {
 | `schedule` without permission (Tauri) | `err("tauri", "denied", "notification permission not granted")` — no prompt |
 | `schedule` while `window.Notification` is absent (Tauri) | `err("tauri", "unavailable", …)` — checked **before** the earlier reminder is cancelled |
 | `cancel()` with no ids / `cancel([])` (Tauri mobile) | cancels every pending reminder / `ok`, nothing called |
+| `takeTap()` with no tap held, or a tap on a reminder not scheduled through this API (Tauri mobile) | `ok(null)` (the second case also warns `notify:tauri-tap-unknown`) |
+| `takeTap()` on Tauri **desktop**, no IPC | `err("tauri", "unsupported", "scheduling is mobile-only")` |
+| `takeTap()` on web (with or without the `Notification` global) | `err("web", "unsupported")`, no message |
+| `take_tap` command throws (Tauri) | `err("tauri", "error", message)`, logged `notify:tauri-take-tap-failed` — never `"denied"` |
 
 `"denied"` is produced only from the providers' own **returned** permission signals
 (`Notification.permission` / Tauri `isPermissionGranted()`), never guessed from a throw. Every
@@ -151,8 +177,8 @@ The web provider needs no cache — `Notification.permission` is a synchronous p
 
 ### Local notifications: what to know
 
-- **Local only, no tap handling yet.** Nothing happens in the app when the player taps a reminder;
-  `data` is stored with it now so old reminders carry it once the tap slice lands. No remote push.
+- **Local only.** No remote push. A tap on a reminder comes back through `takeTap()` / `onTap()`
+  (below).
 - **`ok` means handed to the OS, not delivered.** The plugin's `sendNotification` returns `void`, so a
   failure inside the native side is not observable here.
 - **Timing is inexact.** `schedule` asks for an inexact alarm that still fires in Doze
@@ -181,6 +207,31 @@ The web provider needs no cache — `Notification.permission` is a synchronous p
   (not scheduled through this API). A reminder the OS already showed drops out of `pending()` by
   itself; its table entry stays until the next `cancel`, which is harmless.
 
+### Taps: what to know
+
+- **Native holds the tap, we take it.** When the player taps a reminder, native (`@moku-labs/native`
+  0.3.31, `tauri-plugin-notification`) holds that tap until the `plugin:notification|take_tap` command
+  takes it; the command answers it and clears it atomically, so one tap is taken once. A tap that cold
+  started the app is held the same way until it is taken. Desktop never holds one.
+- **The id comes back from `extra`.** `schedule()` sends your id as `extra.mokuId` and your `data` as
+  `extra.data`; a tap reads both back. A tap without a usable `mokuId` is named through the id table
+  (`moku-notify-ids`); a number the table does not know is not ours: `ok(null)` and a warn.
+- **`onTap` takes the tap at three moments** — on subscribe (the cold-start tap), on the plugin's
+  `actionPerformed` event (a tap while the app runs), and when the app comes back from the background
+  (`visibilitychange` to a page that shows, and `tauri://resumed`). The event payload is never read:
+  every moment calls `take_tap`, so a tap that fires on the event *and* on resume is still delivered
+  once (D-TAP-1). Do not "optimise" this by reading the payload.
+- **One shared watch.** The native/document registrations start with the first listener of a running
+  app and stop with the last `off()`. Listeners live in notify state and survive `app.stop()`: notify's
+  `onStart` restarts the watch and takes once when listeners exist, so a listener subscribed before
+  `app.start()` (or in another plugin's `onStart`) still gets the cold-start tap (D-TAP-2).
+- **Every listener gets the tap.** A tap goes to every listener subscribed at that moment; one that
+  throws is logged (`notify:tap-listener-failed`) and does not stop the others.
+- **`takeTap()` and `onTap()` race fairly.** Whichever take reaches native first gets the tap; the other
+  gets `null`. Use one or the other for the same screen.
+- **A registration that fails** (no `onAction` permission, `@tauri-apps/api/event` missing) is a warn
+  (`notify:tauri-tap-watch-unavailable`); the other moments keep working.
+
 ## Configuration
 
 None — no field has a real cross-provider meaning in v1 (title/body are per-call). `notify`
@@ -188,8 +239,9 @@ declares no `config`, so it is excluded from `pluginConfigs` entirely.
 
 ## Events
 
-None — `notify` is pure request/response (`isPermissionGranted`/`requestPermission`/`show`/
-`permission`/`schedule`/`cancel`/`pending` via `app.notify.*`).
+None — `notify` emits no framework events. It is request/response (`isPermissionGranted`/
+`requestPermission`/`show`/`permission`/`schedule`/`cancel`/`pending`/`takeTap` via `app.notify.*`),
+plus the `onTap(fn)` callback for taps on local reminders.
 
 ## Provider behavior differences
 
@@ -201,8 +253,9 @@ None — `notify` is pure request/response (`isPermissionGranted`/`requestPermis
 | Prompt | `requestPermission()` plugin call (returned value mapped to `ok(boolean)`, and it refreshes the cache) | `Notification.requestPermission()` (returned value mapped to `ok(boolean)`) |
 | `show()` guard | a `window.Notification` presence probe first (the plugin's permission read dereferences it), then the cached granted state (re-read while not granted), then `sendNotification(options)` | reads `Notification.permission` before `new Notification(title, { body })` |
 | `permission()` | plugin `isPermissionGranted()` read as `boolean \| null \| undefined`: `true` → `"granted"`, `false` → `"denied"`, `null` (mobile "not asked yet") → `"ask"` | `Notification.permission`: `granted` / `denied` / `default` → `"ask"` |
-| `schedule()` / `cancel()` / `pending()` | mobile only (`ios` / `android`); `unsupported` on desktop | always `unsupported` |
-| `dispose()` | no-op | no-op |
+| `schedule()` / `cancel()` / `pending()` / `takeTap()` | mobile only (`ios` / `android`); `unsupported` on desktop | always `unsupported` |
+| `watchTaps()` (behind `onTap`) | mobile only: plugin `onAction`, `tauri://resumed`, `visibilitychange`; desktop registers nothing | absent — `onTap` is inert |
+| `dispose()` | stops every open tap watch and awaits the unregisters (a failed one warns `notify:tauri-tap-unwatch-failed`); idempotent | no-op |
 
 ## Integration notes
 
@@ -212,6 +265,8 @@ None — `notify` is pure request/response (`isPermissionGranted`/`requestPermis
   `init()`. `@moku-labs/native` codegens both from the `config.system` entry named `notification`.
 - **Packages:** `@tauri-apps/plugin-notification` is an *optional* peerDependency, reached only
   via a lazy dynamic import inside the Tauri provider factory — pure-web bundles never include it.
+  Taps also reach `@tauri-apps/api` (`/core` for `invoke`, `/event` for `tauri://resumed`) the same
+  lazy way; it is an optional peer that the notification plugin package itself depends on.
 - **Call `requestPermission()` from a user gesture:** browsers increasingly ignore or auto-deny
   permission prompts not driven by user activation; the explicit flow exists so the prompt can be
   placed correctly.
@@ -220,4 +275,6 @@ None — `notify` is pure request/response (`isPermissionGranted`/`requestPermis
   `forceKind: "tauri"` (force-testing rule — see the runtime README). Scheduling needs
   `forcePlatform: "ios"` (or `"android"`) as well, otherwise `schedule` / `cancel` / `pending` answer
   `unsupported`; give the mock `Schedule.at`, `cancel`, `cancelAll`, `pending`, and stub `localStorage`
-  (or leave it absent for the in-memory table).
+  (or leave it absent for the in-memory table). Taps need `onAction` on the plugin mock,
+  `vi.mock("@tauri-apps/api/core")` with an `invoke` that answers `plugin:notification|take_tap` once,
+  and `vi.mock("@tauri-apps/api/event")` with `listen`.

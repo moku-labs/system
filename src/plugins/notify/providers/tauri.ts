@@ -1,24 +1,34 @@
 /**
- * @file notify Tauri provider — `@tauri-apps/plugin-notification` glue. The package is
- * reached ONLY via `await import("@tauri-apps/plugin-notification")` inside the factory
- * body (stays a live lazy import in dist). show() checks isPermissionGranted() itself
+ * @file notify Tauri provider — `@tauri-apps/plugin-notification` glue. The package (and
+ * `@tauri-apps/api/core` for the `take_tap` command) is reached ONLY via `await import(...)`
+ * inside the factory body (stays a live lazy import in dist). show() checks isPermissionGranted() itself
  * (never requestPermission()) so it can never trigger the OS prompt — requestPermission()
  * is the ONLY place a prompt may originate.
  */
 import type { LogApi } from "@moku-labs/common";
 import type { RuntimePlatform, SystemResult } from "../../runtime/result";
 import { err, mapThrownToResult, ok } from "../../runtime/result";
-import type { LocalNotice, NotifyOptions, NotifyPermission, PendingNotice } from "../types";
+import type {
+  LocalNotice,
+  NotifyOptions,
+  NotifyPermission,
+  PendingNotice,
+  TappedNotice
+} from "../types";
 import { createIdTable } from "./id-table";
 import { numericId } from "./ids";
-import type { PendingDate, PermissionAnswer } from "./notice";
-import { parsePendingDate, toPermission, validateNotice } from "./notice";
+import type { PendingDate, PermissionAnswer, RawTap } from "./notice";
+import { parsePendingDate, parseTap, toPermission, validateNotice } from "./notice";
+import { createTapWatches, stopNothing } from "./tap-watch";
 import type { NotifyProvider } from "./types";
 
 const PROVIDER = "tauri";
 const MOBILE_ONLY = "scheduling is mobile-only";
 const NO_WEBVIEW_NOTIFICATION = "window.Notification is unavailable in this webview";
 const NOT_GRANTED = "notification permission not granted";
+
+/** Native command that answers the held tap and forgets it (native 0.3.31; desktop answers null). */
+const TAKE_TAP = "plugin:notification|take_tap";
 
 // `Schedule.at(date, repeating, allowWhileIdle)`: a one-shot alarm that still fires in Doze.
 const REPEATING = false;
@@ -82,7 +92,8 @@ function isMobile(platform: RuntimePlatform): boolean {
  *
  * @param {LogApi} log - ctx.log for error reporting (MC2).
  * @param {RuntimePlatform} [platform] - ctx.runtime.platform; scheduling, cancelling and
- *   pending() work on "ios" / "android" only and answer "unsupported" elsewhere (default "unknown").
+ *   pending(), takeTap() and watchTaps() work on "ios" / "android" only; elsewhere the first
+ *   four answer "unsupported" and watchTaps registers nothing (default "unknown").
  * @returns {Promise<NotifyProvider>} The Tauri-backed notification provider.
  * @example
  * ```ts
@@ -95,11 +106,14 @@ export async function createTauriNotifyProvider(
   platform: RuntimePlatform = "unknown"
 ): Promise<NotifyProvider> {
   const plugin = await import("@tauri-apps/plugin-notification");
+  const { invoke } = await import("@tauri-apps/api/core");
   const { requestPermission, sendNotification } = plugin;
   // The plugin types say Promise<boolean>; mobile answers null for "not asked yet".
   const readPermission: () => Promise<PermissionAnswer> = plugin.isPermissionGranted;
   const mobile = isMobile(platform);
   const idTable = createIdTable();
+  // `plugin.onAction` is read only when a watch starts, never at factory time.
+  const watches = createTapWatches(log, handler => plugin.onAction(handler));
 
   // Granted state is an IPC round-trip per read; show() would pay it on every call.
   // ONLY "granted" is cached: permission is granted once and stays granted for the
@@ -156,7 +170,7 @@ export async function createTauriNotifyProvider(
 
   /**
    * Build the plugin's notification for a reminder: the numeric id, the one-shot
-   * schedule, and the game's own id (plus data) in `extra` for the later tap slice.
+   * schedule, and the game's own id (plus data) in `extra`, so a tap on it names it again.
    *
    * @param {LocalNotice} notice - The reminder.
    * @param {number} n - The numeric id handed to the plugin.
@@ -181,6 +195,28 @@ export async function createTauriNotifyProvider(
         ...(notice.data === undefined ? {} : { data: notice.data })
       }
     };
+  }
+
+  /**
+   * Name the tap native held: the game's id from `extra.mokuId`, else from the id table. A
+   * tap on a reminder this API did not schedule (or whose entry is gone) is a warn.
+   *
+   * @param {RawTap | null | undefined} raw - What `take_tap` answered; null when nothing was tapped.
+   * @returns {TappedNotice | undefined} The tap, or undefined when there is none of ours.
+   * @example
+   * ```ts
+   * nameTap({ notification: { id: 7 } }); // undefined, and log.warn("notify:tauri-tap-unknown", { n: 7 })
+   * ```
+   */
+  function nameTap(raw: RawTap | null | undefined): TappedNotice | undefined {
+    if (raw === null || raw === undefined) {
+      return undefined;
+    }
+    const tap = parseTap(raw, n => idTable.lookup(n));
+    if (tap === undefined) {
+      log.warn("notify:tauri-tap-unknown", { n: raw.notification?.id });
+    }
+    return tap;
   }
 
   return {
@@ -407,14 +443,60 @@ export async function createTauriNotifyProvider(
     },
 
     /**
-     * Teardown — no-op; there is no OS artifact to release for the notification provider.
+     * Take the tap native holds, once (mobile only). Desktop → unsupported, no IPC. A throw of
+     * the command maps to "error", never "denied".
      *
-     * @returns {Promise<void>} Resolves immediately.
+     * @returns {Promise<SystemResult<TappedNotice | null>>} The tap, or ok(null) when there is none of ours.
      * @example
      * ```ts
-     * await provider.dispose(); // resolves immediately; nothing to release
+     * await provider.takeTap();
+     * // after a tap on energy.full: { ok: true, value: { id: "energy.full", data: { kind: "energy" } }, provider: "tauri" }
      * ```
      */
-    dispose: (): Promise<void> => Promise.resolve()
+    takeTap: async (): Promise<SystemResult<TappedNotice | null>> => {
+      if (!mobile) {
+        return err(PROVIDER, "unsupported", MOBILE_ONLY);
+      }
+
+      try {
+        const raw = await invoke<RawTap | null | undefined>(TAKE_TAP);
+        // eslint-disable-next-line unicorn/no-null -- the public "no tap" value (TappedNotice | null)
+        return ok(nameTap(raw) ?? null, PROVIDER);
+      } catch (error) {
+        log.error("notify:tauri-take-tap-failed", undefined, toError(error));
+        return mapThrownToResult(PROVIDER, error);
+      }
+    },
+
+    /**
+     * Call `wake` on the tap event, on `tauri://resumed` and when the page turns visible
+     * (mobile only; on desktop nothing registers and the stop does nothing).
+     *
+     * @param {() => void} wake - Called at every moment a tap may be waiting.
+     * @returns {Promise<() => void>} The stop.
+     * @example
+     * ```ts
+     * const stop = await provider.watchTaps(wake); // the player taps: wake()
+     * stop();
+     * ```
+     */
+    watchTaps: (wake: () => void): Promise<() => void> => {
+      if (!mobile) {
+        return Promise.resolve(stopNothing);
+      }
+      return watches.watch(wake);
+    },
+
+    /**
+     * Teardown — stops every tap watch still open and waits for the unregisters (a failed
+     * one is a warn). Idempotent.
+     *
+     * @returns {Promise<void>} Resolves once every watch is released.
+     * @example
+     * ```ts
+     * await provider.dispose(); // no tap watch wakes after this
+     * ```
+     */
+    dispose: (): Promise<void> => watches.dispose()
   };
 }

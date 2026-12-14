@@ -3,7 +3,13 @@
  * shape; no `@tauri-apps` types appear here.
  */
 import type { SystemResult } from "../../runtime/result";
-import type { LocalNotice, NotifyOptions, NotifyPermission, PendingNotice } from "../types";
+import type {
+  LocalNotice,
+  NotifyOptions,
+  NotifyPermission,
+  PendingNotice,
+  TappedNotice
+} from "../types";
 
 /** Method names consumed by unsupportedProvider() for absence branches. */
 export const NOTIFY_METHODS = [
@@ -13,7 +19,8 @@ export const NOTIFY_METHODS = [
   "permission",
   "schedule",
   "cancel",
-  "pending"
+  "pending",
+  "takeTap"
 ] as const;
 
 /**
@@ -45,6 +52,13 @@ export type NotifyProvider = {
   cancel(ids?: readonly string[]): Promise<SystemResult<void>>;
   /** List the reminders this app scheduled that still wait (Tauri mobile only). */
   pending(): Promise<SystemResult<readonly PendingNotice[]>>;
-  /** Teardown (no-op for notify; required by CapabilityProvider — F3). */
+  /** Take the tap the player made on a local reminder, once; ok(null) when there is none (Tauri mobile only). */
+  takeTap(): Promise<SystemResult<TappedNotice | null>>;
+  /**
+   * Call `wake` at every moment a tap may be waiting (the tap event, back from the
+   * background). Resolves with the stop. Optional: a provider without it never watches (web).
+   */
+  watchTaps?(wake: () => void): Promise<() => void>;
+  /** Teardown: releases every tap watch still open (required by CapabilityProvider — F3). */
   dispose(): Promise<void>;
 };

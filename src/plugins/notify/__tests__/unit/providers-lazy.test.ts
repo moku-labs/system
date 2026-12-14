@@ -8,6 +8,7 @@ vi.mock("../../providers/tauri", () => {
 });
 
 import { loadNotifyProvider } from "../../providers/index";
+import { createNotifyState } from "../../state";
 import type { NotifyContext } from "../../types";
 import { createMockLog } from "./test-helpers";
 
@@ -15,8 +16,7 @@ const resolverSource = readFileSync(new URL("../../providers/index.ts", import.m
 
 const createWebCtx = (): NotifyContext => ({
   config: {},
-  // eslint-disable-next-line unicorn/no-null -- NotifyState.provider is typed `Promise<...> | null` (seam contract)
-  state: { provider: null },
+  state: createNotifyState(),
   emit: vi.fn(),
   global: {},
   runtime: { kind: "web", platform: "unknown" },

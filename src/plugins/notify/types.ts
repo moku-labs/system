@@ -10,6 +10,7 @@ import type { ResolutionState } from "../runtime/provider";
 import type { JsonValue, SystemResult } from "../runtime/result";
 import type { RuntimeApi } from "../runtime/types";
 import type { NotifyProvider } from "./providers/types";
+import type { TapHub } from "./taps";
 
 /**
  * Notification content.
@@ -40,7 +41,8 @@ export type NotifyOptions = {
 export type NotifyPermission = "granted" | "denied" | "ask";
 
 /**
- * A local notification the app schedules for later (mobile only; no tap handling yet).
+ * A local notification the app schedules for later (mobile only); a tap on it comes back
+ * through `takeTap()` / `onTap()`.
  *
  * @example
  * ```ts
@@ -61,7 +63,7 @@ export type LocalNotice = {
   body?: string;
   /** When to show it: epoch milliseconds. Must be a finite number later than Date.now(). Inexact: the OS may deliver minutes late. */
   at: number;
-  /** Plain JSON stored with the notification (handed back by the later tap slice). */
+  /** Plain JSON stored with the notification; handed back as `TappedNotice.data` by `takeTap()` / `onTap()` when the player taps it. */
   data?: JsonValue;
 };
 
@@ -81,8 +83,24 @@ export type PendingNotice = {
   at: number | undefined;
 };
 
-/** Internal notify state — the resolution slot. */
-export type NotifyState = ResolutionState<NotifyProvider>;
+/**
+ * A local reminder the player tapped, with the game's own id and the data it was scheduled with.
+ *
+ * @example
+ * ```ts
+ * // The player tapped the reminder scheduled as { id: "energy.full", data: { kind: "energy" } }.
+ * const tap: TappedNotice = { id: "energy.full", data: { kind: "energy" } };
+ * ```
+ */
+export type TappedNotice = {
+  /** The game's id, as given to `schedule()`. */
+  id: string;
+  /** The `data` given to `schedule()`; undefined when the reminder had none. */
+  data: JsonValue | undefined;
+};
+
+/** Internal notify state — the resolution slot plus the tap hub (listeners survive stop/start). */
+export type NotifyState = ResolutionState<NotifyProvider> & { taps: TapHub };
 
 /**
  * Internal domain context — global/runtime/log extensions (spec/15 §6; not part of the public contract).
@@ -212,4 +230,44 @@ export type NotifyApi = {
    * ```
    */
   pending: () => Promise<SystemResult<readonly PendingNotice[]>>;
+  /**
+   * Take the tap the player made on a local reminder, once: native hands it back and forgets
+   * it, so a second call answers `ok(null)`. `ok(null)` also when nothing was tapped, or the
+   * tapped reminder was not scheduled through this API. Tauri mobile only: `unsupported` on
+   * desktop and web. Never throws. Prefer `onTap()`, which takes the tap at every moment one
+   * may be waiting.
+   *
+   * @returns {Promise<SystemResult<TappedNotice | null>>} The tapped reminder, or null when there is none.
+   * @example
+   * ```ts
+   * // The player tapped the reminder scheduled as { id: "energy.full", data: { kind: "energy" } }.
+   * const first = await app.notify.takeTap();
+   * // { ok: true, value: { id: "energy.full", data: { kind: "energy" } }, provider: "tauri" }
+   * const again = await app.notify.takeTap();
+   * // { ok: true, value: null, provider: "tauri" }
+   * ```
+   */
+  takeTap: () => Promise<SystemResult<TappedNotice | null>>;
+  /**
+   * Call `fn` with every tap the player makes on a local reminder, each tap once. The tap is
+   * taken when `fn` subscribes (the tap that launched the app), when the player taps while the
+   * app runs, and when the app comes back from the background. Every listener subscribed at
+   * that moment gets the tap; one that throws is logged and does not stop the others. May be
+   * called before `app.start()`: the listener is kept and gets the cold-start tap once the app
+   * starts. On web and desktop `fn` is never called. Synchronous, never throws.
+   *
+   * @param {(tap: TappedNotice) => void} fn - Called with each tapped reminder.
+   * @returns {() => void} Unsubscribe; calling it again does nothing.
+   * @example
+   * ```ts
+   * // In the onStart of the game's reminders plugin:
+   * const off = app.notify.onTap(tap => {
+   *   // tap: { id: "energy.full", data: { kind: "energy" } }
+   *   openScreenFor(tap.id);
+   * });
+   * // In its onStop:
+   * off();
+   * ```
+   */
+  onTap: (fn: (tap: TappedNotice) => void) => () => void;
 };
