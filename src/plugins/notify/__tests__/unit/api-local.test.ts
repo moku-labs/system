@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { err, ok } from "../../../runtime/result";
 import { createNotifyApi } from "../../api";
 import type { NotifyProvider } from "../../providers/types";
+import { createNotifyState } from "../../state";
 import type { LocalNotice, NotifyContext, NotifyState } from "../../types";
 import { createMockLog } from "./test-helpers";
 
@@ -16,6 +17,8 @@ const createFakeProvider = (overrides?: Partial<NotifyProvider>): NotifyProvider
   schedule: vi.fn(async () => ok(undefined, "tauri")),
   cancel: vi.fn(async () => ok(undefined, "tauri")),
   pending: vi.fn(async () => ok([], "tauri")),
+  // eslint-disable-next-line unicorn/no-null -- the public "no tap" value
+  takeTap: vi.fn(async () => ok(null, "tauri")),
   dispose: vi.fn(async () => undefined),
   ...overrides
 });
@@ -30,13 +33,13 @@ const createMockCtx = (state: NotifyState): NotifyContext => ({
 });
 
 const resolved = (provider: NotifyProvider): NotifyState => ({
+  ...createNotifyState(),
   provider: Promise.resolve({ ok: true, provider })
 });
 
 describe("createNotifyApi: local notifications", () => {
   it("before app.start() every new method answers 'unavailable' instead of throwing", async () => {
-    // eslint-disable-next-line unicorn/no-null -- NotifyState.provider is null until onStart (seam contract)
-    const api = createNotifyApi(createMockCtx({ provider: null }));
+    const api = createNotifyApi(createMockCtx(createNotifyState()));
     const unavailable = {
       ok: false,
       provider: "tauri",
@@ -53,7 +56,7 @@ describe("createNotifyApi: local notifications", () => {
   it("a failed resolution is returned as is by every new method", async () => {
     const failure = err("tauri", "unavailable", "boom");
     const api = createNotifyApi(
-      createMockCtx({ provider: Promise.resolve({ ok: false, failure }) })
+      createMockCtx({ ...createNotifyState(), provider: Promise.resolve({ ok: false, failure }) })
     );
 
     expect(await api.permission()).toEqual(failure);

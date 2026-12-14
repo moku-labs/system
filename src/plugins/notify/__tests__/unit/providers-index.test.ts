@@ -13,6 +13,7 @@ vi.mock("@tauri-apps/plugin-notification", () => ({
 }));
 
 import { loadNotifyProvider } from "../../providers/index";
+import { createNotifyState } from "../../state";
 import type { NotifyContext } from "../../types";
 import { createMockLog } from "./test-helpers";
 
@@ -25,8 +26,7 @@ FakeNotificationCtor.requestPermission = vi.fn(async () => "granted" as const);
 
 const createMockCtx = (overrides?: Partial<NotifyContext>): NotifyContext => ({
   config: {},
-  // eslint-disable-next-line unicorn/no-null -- NotifyState.provider is typed `Promise<...> | null` (seam contract)
-  state: overrides?.state ?? { provider: null },
+  state: overrides?.state ?? createNotifyState(),
   emit: overrides?.emit ?? vi.fn(),
   global: overrides?.global ?? {},
   runtime: overrides?.runtime ?? { kind: "web", platform: "unknown" },

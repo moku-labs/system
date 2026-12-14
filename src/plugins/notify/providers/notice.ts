@@ -1,8 +1,10 @@
 /**
- * @file notify providers — pure helpers for local notices: field validation and the
- * plugin's pending date. Kept apart from tauri.ts so the provider stays glue.
+ * @file notify providers — pure helpers for local notices: field validation, the
+ * plugin's pending date and the tap native holds. Kept apart from tauri.ts so the provider
+ * stays glue.
  */
-import type { LocalNotice, NotifyPermission } from "../types";
+import type { JsonValue } from "../../runtime/result";
+import type { LocalNotice, NotifyPermission, TappedNotice } from "../types";
 
 /** What the plugin's `isPermissionGranted` really answers: mobile gives null for "not asked yet". */
 export type PermissionAnswer = boolean | null | undefined;
@@ -71,4 +73,48 @@ export function parsePendingDate(date: PendingDate): number | undefined {
   }
   const ms = date instanceof Date ? date.getTime() : new Date(date).getTime();
   return Number.isNaN(ms) ? undefined : ms;
+}
+
+/**
+ * The tap native `take_tap` holds: the shape of the plugin's `actionPerformed` event, read
+ * structurally. `extra` is what `schedule()` sent; `mokuId` is checked at runtime because the
+ * value crossed IPC.
+ */
+export type RawTap = {
+  notification?: {
+    id?: number;
+    // `unknown` on purpose: the raw IPC payload is not trusted; parseTap narrows it to a string.
+    extra?: { mokuId?: unknown; data?: JsonValue } | null;
+  };
+};
+
+/**
+ * Read the game's tap out of the tap native held. The id is `extra.mokuId` when that is a
+ * non-empty string, otherwise the id table's name for the numeric id.
+ *
+ * @param {RawTap} raw - The held tap.
+ * @param {(n: number) => string | undefined} lookup - The id table's lookup.
+ * @returns {TappedNotice | undefined} The tap, or undefined when its reminder is not ours.
+ * @example
+ * ```ts
+ * parseTap({ notification: { id: 42, extra: { mokuId: "energy.full", data: { kind: "energy" } } } }, () => undefined);
+ * // { id: "energy.full", data: { kind: "energy" } }
+ * parseTap({ notification: { id: 7 } }, () => undefined); // undefined
+ * ```
+ */
+export function parseTap(
+  raw: RawTap,
+  lookup: (n: number) => string | undefined
+): TappedNotice | undefined {
+  const extra = raw.notification?.extra ?? undefined;
+  const data = extra?.data;
+
+  const mokuId = extra?.mokuId;
+  if (typeof mokuId === "string" && mokuId !== "") {
+    return { id: mokuId, data };
+  }
+
+  const n = raw.notification?.id;
+  const id = n === undefined ? undefined : lookup(n);
+  return id === undefined ? undefined : { id, data };
 }

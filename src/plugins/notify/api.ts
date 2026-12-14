@@ -5,13 +5,15 @@
  */
 import { awaitProvider } from "../runtime/provider";
 import type { SystemResult } from "../runtime/result";
+import { subscribeTap, takeTap } from "./taps";
 import type {
   LocalNotice,
   NotifyApi,
   NotifyContext,
   NotifyOptions,
   NotifyPermission,
-  PendingNotice
+  PendingNotice,
+  TappedNotice
 } from "./types";
 
 /**
@@ -150,6 +152,30 @@ export function createNotifyApi(ctx: NotifyContext): NotifyApi {
         return resolved.failure;
       }
       return resolved.provider.pending();
-    }
+    },
+
+    /**
+     * Take the tap the player made on a local reminder, once (Tauri mobile only).
+     *
+     * @returns {Promise<SystemResult<TappedNotice | null>>} The tapped reminder, or null when there is none.
+     * @example
+     * ```ts
+     * const r = await api.takeTap(); // ok: { id: "energy.full", data: { kind: "energy" } }, then ok(null)
+     * ```
+     */
+    takeTap: (): Promise<SystemResult<TappedNotice | null>> => takeTap(ctx),
+
+    /**
+     * Call `fn` with every tap on a local reminder, each tap once (Tauri mobile only).
+     *
+     * @param {(tap: TappedNotice) => void} fn - Called with each tapped reminder.
+     * @returns {() => void} Unsubscribe; calling it again does nothing.
+     * @example
+     * ```ts
+     * const off = api.onTap(tap => openScreenFor(tap.id)); // tap.id: "energy.full"
+     * off();
+     * ```
+     */
+    onTap: (fn: (tap: TappedNotice) => void): (() => void) => subscribeTap(ctx, fn)
   };
 }

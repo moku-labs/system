@@ -2,12 +2,19 @@
  * @file notify web provider — Web Notification API. No browser globals at module scope
  * (SSR-safe); absence of the Notification global → unsupportedProvider. show() reads
  * Notification.permission itself (never calls Notification.requestPermission()) so it
- * can never trigger the browser prompt.
+ * can never trigger the browser prompt. A tap on a local reminder never reaches a browser:
+ * takeTap() is unsupported and there is no watchTaps(), so onTap() stays inert.
  */
 import type { LogApi } from "@moku-labs/common";
 import type { SystemResult } from "../../runtime/result";
 import { err, mapThrownToResult, ok, unsupportedProvider } from "../../runtime/result";
-import type { LocalNotice, NotifyOptions, NotifyPermission, PendingNotice } from "../types";
+import type {
+  LocalNotice,
+  NotifyOptions,
+  NotifyPermission,
+  PendingNotice,
+  TappedNotice
+} from "../types";
 import type { NotifyProvider } from "./types";
 import { NOTIFY_METHODS } from "./types";
 
@@ -176,11 +183,11 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
      * Scheduling is not available in a browser — no validation, always unsupported.
      *
      * @param {LocalNotice} _notice - Ignored.
-     * @returns {Promise<SystemResult<void>>} err("web", "unsupported").
+     * @returns {Promise<SystemResult<void>>} err("web", "unsupported", "scheduling is mobile-only").
      * @example
      * ```ts
      * await provider.schedule({ id: "energy.full", title: "Energy is full", at: Date.now() + 3_600_000 });
-     * // { ok: false, reason: "unsupported", provider: "web" }
+     * // { ok: false, reason: "unsupported", provider: "web", message: "scheduling is mobile-only" }
      * ```
      */
     schedule: (_notice: LocalNotice): Promise<SystemResult<void>> =>
@@ -190,10 +197,11 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
      * Cancelling is not available in a browser — always unsupported.
      *
      * @param {readonly string[]} [_ids] - Ignored.
-     * @returns {Promise<SystemResult<void>>} err("web", "unsupported").
+     * @returns {Promise<SystemResult<void>>} err("web", "unsupported", "scheduling is mobile-only").
      * @example
      * ```ts
-     * await provider.cancel(["energy.full"]); // { ok: false, reason: "unsupported", provider: "web" }
+     * await provider.cancel(["energy.full"]);
+     * // { ok: false, reason: "unsupported", provider: "web", message: "scheduling is mobile-only" }
      * ```
      */
     cancel: (_ids?: readonly string[]): Promise<SystemResult<void>> =>
@@ -202,14 +210,27 @@ export async function createWebNotifyProvider(log: LogApi): Promise<NotifyProvid
     /**
      * Listing pending reminders is not available in a browser — always unsupported.
      *
-     * @returns {Promise<SystemResult<readonly PendingNotice[]>>} err("web", "unsupported").
+     * @returns {Promise<SystemResult<readonly PendingNotice[]>>} err("web", "unsupported", "scheduling is mobile-only").
      * @example
      * ```ts
-     * await provider.pending(); // { ok: false, reason: "unsupported", provider: "web" }
+     * await provider.pending();
+     * // { ok: false, reason: "unsupported", provider: "web", message: "scheduling is mobile-only" }
      * ```
      */
     pending: (): Promise<SystemResult<readonly PendingNotice[]>> =>
       Promise.resolve(err(PROVIDER, "unsupported", MOBILE_ONLY)),
+
+    /**
+     * Taps on local reminders are not available in a browser — always unsupported.
+     *
+     * @returns {Promise<SystemResult<TappedNotice | null>>} err("web", "unsupported").
+     * @example
+     * ```ts
+     * await provider.takeTap(); // { ok: false, reason: "unsupported", provider: "web" }
+     * ```
+     */
+    takeTap: (): Promise<SystemResult<TappedNotice | null>> =>
+      Promise.resolve(err(PROVIDER, "unsupported")),
 
     /**
      * Teardown — no-op; there is no OS artifact to release for the web provider.

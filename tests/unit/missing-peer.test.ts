@@ -62,6 +62,7 @@ import type { DeepLinkContext } from "../../src/plugins/deep-link/types";
 import { loadHapticsProvider } from "../../src/plugins/haptics/providers/index";
 import type { HapticsContext } from "../../src/plugins/haptics/types";
 import { loadNotifyProvider } from "../../src/plugins/notify/providers/index";
+import { createNotifyState } from "../../src/plugins/notify/state";
 import type { NotifyContext } from "../../src/plugins/notify/types";
 import { loadOpenerProvider } from "../../src/plugins/opener/providers/index";
 import type { OpenerContext } from "../../src/plugins/opener/types";
@@ -152,7 +153,7 @@ const CASES: readonly MissingPeerCase[] = [
     load: (): (() => Promise<unknown>) =>
       loadNotifyProvider({
         config: {},
-        state: { provider: null },
+        state: createNotifyState(),
         emit: vi.fn(),
         ...tauriBase()
       } satisfies NotifyContext)
