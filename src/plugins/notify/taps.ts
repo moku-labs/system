@@ -2,32 +2,24 @@
  * @file notify plugin — the tap hub behind `onTap()`. Listeners live in notify state and
  * survive `app.stop()` (D-TAP-2). One provider watch is shared by every listener: it starts
  * with the first listener of a running app and stops with the last. Every moment (subscribe,
- * the watch's wake, `onStart`) takes the tap through `take_tap`, never from an event payload,
- * so native's take-once delivers one tap once however many moments fire for it (D-TAP-1).
- * A generation counter retires a watch that was dropped while it still registered.
+ * the watch registering, the watch's wake, `onStart`) takes the tap through `take_tap`, never
+ * from an event payload, so native's take-once delivers one tap once however many moments fire
+ * for it (D-TAP-1). A tap taken when no listener is left is kept in the hub for the next
+ * listener or `takeTap()`, once. A generation counter retires a watch that was dropped while it
+ * still registered.
  */
 import type { LogApi } from "@moku-labs/common";
 import { awaitProvider } from "../runtime/provider";
 import type { SystemResult } from "../runtime/result";
+import { ok } from "../runtime/result";
 import type { RuntimeApi } from "../runtime/types";
-import type { NotifyState, TappedNotice } from "./types";
+import type { NotifyState, TapHub, TapListener, TappedNotice } from "./types";
 
-/** A listener given to `onTap()`. */
-type TapListener = (tap: TappedNotice) => void;
+/** Log key for a take of the hub that rejected (a provider broke its never-reject contract). */
+const TAKE_FAILED = "notify:tap-take-failed";
 
-/** The tap hub in notify state. Not part of the public types (it lives here, not in types.ts). */
-export type TapHub = {
-  /** One entry per `onTap()` subscription, in subscription order. */
-  listeners: Set<TapListener>;
-  /** The open watch's stop; undefined while none is open (or it is still registering). */
-  stop: (() => void) | undefined;
-  /** A watch was started in this generation (open, registering, or none possible on web). */
-  watching: boolean;
-  /** Between notify's `onStart` and `onStop`: only then is the provider live. */
-  running: boolean;
-  /** Bumped whenever the watch is dropped; a watch of an older generation is stale. */
-  generation: number;
-};
+/** Log key for a watch of the hub that rejected (a provider broke its never-reject contract). */
+const WATCH_FAILED = "notify:tap-watch-failed";
 
 /** The ctx slice the hub reads: notify state, the runtime kind and the logger. */
 type TapContext = {
@@ -37,7 +29,7 @@ type TapContext = {
 };
 
 /**
- * Create an empty hub: no listeners, no watch, app not running.
+ * Create an empty hub: no listeners, no kept tap, no watch, app not running.
  *
  * @returns {TapHub} The hub.
  * @example
@@ -48,6 +40,7 @@ type TapContext = {
 export function createTapHub(): TapHub {
   return {
     listeners: new Set(),
+    unclaimed: undefined,
     stop: undefined,
     watching: false,
     running: false,
@@ -70,16 +63,49 @@ function toError(thrown: unknown): Error {
 }
 
 /**
- * Take the held tap through the resolved provider — the one path for `takeTap()` and the hub.
+ * Run a hub task without awaiting it; a rejection is logged instead of left unhandled.
+ *
+ * @param {TapContext} ctx - For the log.
+ * @param {Promise<void>} task - The task already started.
+ * @param {string} key - The log key for its failure.
+ * @example
+ * ```ts
+ * runDetached(ctx, pump(ctx), TAKE_FAILED); // a rejected take: log.error("notify:tap-take-failed", ...)
+ * ```
+ */
+function runDetached(ctx: TapContext, task: Promise<void>, key: string): void {
+  task.catch((error: unknown) => {
+    ctx.log.error(key, undefined, toError(error));
+  });
+}
+
+/**
+ * Take the tap kept in the hub, leaving none.
+ *
+ * @param {TapHub} hub - The hub.
+ * @returns {TappedNotice | undefined} The kept tap, or undefined when none was kept.
+ * @example
+ * ```ts
+ * claimUnclaimed(hub); // { id: "energy.full", data: undefined }, then undefined
+ * ```
+ */
+function claimUnclaimed(hub: TapHub): TappedNotice | undefined {
+  const tap = hub.unclaimed;
+  hub.unclaimed = undefined;
+  return tap;
+}
+
+/**
+ * Take the held tap from native through the resolved provider.
  *
  * @param {TapContext} ctx - Notify state, runtime and log.
  * @returns {Promise<SystemResult<TappedNotice | null>>} The provider's answer, or the resolution's failure.
  * @example
  * ```ts
- * await takeTap(ctx); // before app.start(): { ok: false, reason: "unavailable", ... }
+ * await takeFromProvider(ctx); // before app.start(): { ok: false, reason: "unavailable", ... }
  * ```
  */
-export async function takeTap(ctx: TapContext): Promise<SystemResult<TappedNotice | null>> {
+async function takeFromProvider(ctx: TapContext): Promise<SystemResult<TappedNotice | null>> {
   const resolved = await awaitProvider(ctx.state, ctx.runtime.kind);
   if (!resolved.ok) {
     return resolved.failure;
@@ -88,8 +114,27 @@ export async function takeTap(ctx: TapContext): Promise<SystemResult<TappedNotic
 }
 
 /**
+ * The `takeTap()` API: the tap the hub kept (taken when no listener was left) first, once;
+ * otherwise the held tap from native.
+ *
+ * @param {TapContext} ctx - Notify state, runtime and log.
+ * @returns {Promise<SystemResult<TappedNotice | null>>} The tap, ok(null), or the failure.
+ * @example
+ * ```ts
+ * await takeTap(ctx); // before app.start(), nothing kept: { ok: false, reason: "unavailable", ... }
+ * ```
+ */
+export async function takeTap(ctx: TapContext): Promise<SystemResult<TappedNotice | null>> {
+  const kept = claimUnclaimed(ctx.state.taps);
+  if (kept !== undefined) {
+    return ok(kept, ctx.runtime.kind);
+  }
+  return takeFromProvider(ctx);
+}
+
+/**
  * Hand a tap to every listener subscribed now. A listener that throws is logged and the
- * others still get the tap.
+ * others still get the tap. With no listener left the hub keeps the tap (the latest one).
  *
  * @param {TapContext} ctx - Notify state and log.
  * @param {TappedNotice} tap - The tap just taken.
@@ -99,8 +144,14 @@ export async function takeTap(ctx: TapContext): Promise<SystemResult<TappedNotic
  * ```
  */
 function deliver(ctx: TapContext, tap: TappedNotice): void {
+  const hub = ctx.state.taps;
+  if (hub.listeners.size === 0) {
+    hub.unclaimed = tap;
+    return;
+  }
+
   // A listener that subscribes from inside another one was not subscribed at this moment.
-  const listeners = [...ctx.state.taps.listeners];
+  const listeners = [...hub.listeners];
   for (const listener of listeners) {
     try {
       listener(tap);
@@ -111,17 +162,25 @@ function deliver(ctx: TapContext, tap: TappedNotice): void {
 }
 
 /**
- * Take the tap once and deliver it. `ok(null)` and every failure deliver nothing; never rejects.
+ * Take the tap once and deliver it, after the kept tap when a listener is there for it.
+ * `ok(null)` and every failure deliver nothing.
  *
  * @param {TapContext} ctx - Notify state, runtime and log.
  * @returns {Promise<void>} Resolves once the tap was taken (and delivered).
  * @example
  * ```ts
- * void pump(ctx); // native held a tap: every listener gets it; nothing held: nothing happens
+ * runDetached(ctx, pump(ctx), TAKE_FAILED); // native held a tap: every listener gets it
  * ```
  */
 async function pump(ctx: TapContext): Promise<void> {
-  const result = await takeTap(ctx);
+  const result = await takeFromProvider(ctx);
+  const hub = ctx.state.taps;
+  if (hub.listeners.size > 0) {
+    const kept = claimUnclaimed(hub);
+    if (kept !== undefined) {
+      deliver(ctx, kept);
+    }
+  }
   if (result.ok && result.value !== null) {
     deliver(ctx, result.value);
   }
@@ -148,14 +207,15 @@ function dropWatch(hub: TapHub): (() => void) | undefined {
 /**
  * Open the provider's watch for one generation. A provider without `watchTaps` (web) or a
  * failed resolution watches nothing. A watch that lands after its generation was retired is
- * stopped at once, and its wakes take nothing.
+ * stopped at once, and its wakes take nothing. A watch that lands in time takes once more: a
+ * tap whose event fired while the watch was still registering woke nobody.
  *
  * @param {TapContext} ctx - Notify state, runtime and log.
  * @param {number} generation - The generation this watch belongs to.
  * @returns {Promise<void>} Resolves once the watch is open, stopped, or not possible.
  * @example
  * ```ts
- * void openWatch(ctx, hub.generation); // hub.stop is set once the provider registered
+ * runDetached(ctx, openWatch(ctx, hub.generation), WATCH_FAILED); // hub.stop is set once it registered
  * ```
  */
 async function openWatch(ctx: TapContext, generation: number): Promise<void> {
@@ -167,7 +227,7 @@ async function openWatch(ctx: TapContext, generation: number): Promise<void> {
 
   const stop = await resolved.provider.watchTaps(() => {
     if (hub.generation === generation) {
-      void pump(ctx);
+      runDetached(ctx, pump(ctx), TAKE_FAILED);
     }
   });
   if (hub.generation !== generation) {
@@ -175,6 +235,7 @@ async function openWatch(ctx: TapContext, generation: number): Promise<void> {
     return;
   }
   hub.stop = stop;
+  runDetached(ctx, pump(ctx), TAKE_FAILED);
 }
 
 /**
@@ -188,16 +249,18 @@ async function openWatch(ctx: TapContext, generation: number): Promise<void> {
  */
 function ensureWatch(ctx: TapContext): void {
   const hub = ctx.state.taps;
-  if (!hub.running || hub.watching || hub.listeners.size === 0) {
+  const shouldOpenWatch = hub.running && !hub.watching && hub.listeners.size > 0;
+  if (!shouldOpenWatch) {
     return;
   }
   hub.watching = true;
-  void openWatch(ctx, hub.generation);
+  runDetached(ctx, openWatch(ctx, hub.generation), WATCH_FAILED);
 }
 
 /**
  * Subscribe a listener. While the app runs it takes the tap at once (the tap that launched the
- * app) and starts the shared watch; before `app.start()` the listener waits for `resumeTaps`.
+ * app, or one kept in the hub) and starts the shared watch; before `app.start()` the listener
+ * waits for `resumeTaps`.
  *
  * @param {TapContext} ctx - Notify state, runtime and log.
  * @param {(tap: TappedNotice) => void} fn - Called with each tap.
@@ -226,7 +289,7 @@ export function subscribeTap(ctx: TapContext, fn: (tap: TappedNotice) => void): 
 
   ensureWatch(ctx);
   if (hub.running) {
-    void pump(ctx);
+    runDetached(ctx, pump(ctx), TAKE_FAILED);
   }
 
   let subscribed = true;
@@ -275,13 +338,14 @@ export function resumeTaps(ctx: TapContext): void {
   }
 
   ensureWatch(ctx);
-  void pump(ctx);
+  runDetached(ctx, pump(ctx), TAKE_FAILED);
 }
 
 /**
  * From notify's `onStop`, before `stopResolution`: retire the watch and mark the app stopped.
  * The listeners stay for the next start; the watch's stop is not called here because the
- * provider's `dispose()` releases its registrations and `app.stop()` waits for that.
+ * provider's `dispose()` releases its registrations and `app.stop()` waits for that. A take
+ * already in flight still lands: its tap goes to the listeners, or is kept when none is left.
  *
  * @param {object} ctx - Teardown context slice.
  * @param {object} ctx.state - Notify state with the hub.

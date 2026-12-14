@@ -10,7 +10,6 @@ import type { ResolutionState } from "../runtime/provider";
 import type { JsonValue, SystemResult } from "../runtime/result";
 import type { RuntimeApi } from "../runtime/types";
 import type { NotifyProvider } from "./providers/types";
-import type { TapHub } from "./taps";
 
 /**
  * Notification content.
@@ -97,6 +96,25 @@ export type TappedNotice = {
   id: string;
   /** The `data` given to `schedule()`; undefined when the reminder had none. */
   data: JsonValue | undefined;
+};
+
+/** Internal — a listener given to `onTap()`, as the tap hub keeps it. */
+export type TapListener = (tap: TappedNotice) => void;
+
+/** Internal — the tap hub in notify state behind `onTap()` / `takeTap()` (see taps.ts). */
+export type TapHub = {
+  /** One entry per `onTap()` subscription, in subscription order. */
+  listeners: Set<TapListener>;
+  /** A tap taken when no listener was left; the next listener or `takeTap()` gets it, once. */
+  unclaimed: TappedNotice | undefined;
+  /** The open watch's stop; undefined while none is open (or it is still registering). */
+  stop: (() => void) | undefined;
+  /** A watch was started in this generation (open, registering, or none possible on web). */
+  watching: boolean;
+  /** Between notify's `onStart` and `onStop`: only then is the provider live. */
+  running: boolean;
+  /** Bumped whenever the watch is dropped; a watch of an older generation is stale. */
+  generation: number;
 };
 
 /** Internal notify state — the resolution slot plus the tap hub (listeners survive stop/start). */
@@ -234,8 +252,9 @@ export type NotifyApi = {
    * Take the tap the player made on a local reminder, once: native hands it back and forgets
    * it, so a second call answers `ok(null)`. `ok(null)` also when nothing was tapped, or the
    * tapped reminder was not scheduled through this API. Tauri mobile only: `unsupported` on
-   * desktop and web. Never throws. Prefer `onTap()`, which takes the tap at every moment one
-   * may be waiting.
+   * desktop and web. Never throws. A tap `onTap()` took when its last listener had just left
+   * is kept and answered here first, once. Prefer `onTap()`, which takes the tap at every moment
+   * one may be waiting.
    *
    * @returns {Promise<SystemResult<TappedNotice | null>>} The tapped reminder, or null when there is none.
    * @example
@@ -252,7 +271,8 @@ export type NotifyApi = {
    * Call `fn` with every tap the player makes on a local reminder, each tap once. The tap is
    * taken when `fn` subscribes (the tap that launched the app), when the player taps while the
    * app runs, and when the app comes back from the background. Every listener subscribed at
-   * that moment gets the tap; one that throws is logged and does not stop the others. May be
+   * that moment gets the tap; one that throws is logged and does not stop the others. A tap taken
+   * just as the last listener left is kept for the next listener (or `takeTap()`). May be
    * called before `app.start()`: the listener is kept and gets the cold-start tap once the app
    * starts. On web and desktop `fn` is never called. Synchronous, never throws.
    *
@@ -260,12 +280,12 @@ export type NotifyApi = {
    * @returns {() => void} Unsubscribe; calling it again does nothing.
    * @example
    * ```ts
-   * // In the onStart of the game's reminders plugin:
+   * // Once, where the app is created: before or after `await app.start()`.
    * const off = app.notify.onTap(tap => {
    *   // tap: { id: "energy.full", data: { kind: "energy" } }
    *   openScreenFor(tap.id);
    * });
-   * // In its onStop:
+   * // When taps should no longer open screens:
    * off();
    * ```
    */

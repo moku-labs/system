@@ -182,7 +182,7 @@ describe("tauri takeTap()", () => {
       ok: false,
       provider: "tauri",
       reason: "unsupported",
-      message: "scheduling is mobile-only"
+      message: "notification taps are mobile-only"
     });
     expect(mockInvoke).not.toHaveBeenCalled();
   });
@@ -294,6 +294,27 @@ describe("tauri watchTaps()", () => {
     expect(wake).toHaveBeenCalledTimes(2);
     expect(log.warn).toHaveBeenCalledWith("notify:tauri-tap-watch-unavailable", {
       message: "not allowed"
+    });
+  });
+
+  it("an onAction that throws synchronously is one failed registration; resumed and visibility still wake", async () => {
+    const doc = createFakeDocument();
+    vi.stubGlobal("document", doc);
+    mockOnAction.mockImplementation(() => {
+      throw new Error("no notification plugin");
+    });
+    const log = createMockLog();
+    const wake = vi.fn();
+    const provider = await mobileProvider(log);
+
+    const stop = await watch(provider, wake);
+    fire(RESUMED);
+    doc.setVisibility("visible");
+    stop();
+
+    expect(wake).toHaveBeenCalledTimes(2);
+    expect(log.warn).toHaveBeenCalledWith("notify:tauri-tap-watch-unavailable", {
+      message: "no notification plugin"
     });
   });
 

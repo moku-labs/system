@@ -24,6 +24,7 @@ import type { NotifyProvider } from "./types";
 
 const PROVIDER = "tauri";
 const MOBILE_ONLY = "scheduling is mobile-only";
+const TAPS_MOBILE_ONLY = "notification taps are mobile-only";
 const NO_WEBVIEW_NOTIFICATION = "window.Notification is unavailable in this webview";
 const NOT_GRANTED = "notification permission not granted";
 
@@ -332,7 +333,7 @@ export async function createTauriNotifyProvider(
      * @example
      * ```ts
      * await provider.schedule({ id: "energy.full", title: "Energy is full", at: Date.now() + 3_600_000 });
-     * // on desktop: { ok: false, reason: "unsupported", provider: "tauri" }
+     * // on desktop: { ok: false, reason: "unsupported", provider: "tauri", message: "scheduling is mobile-only" }
      * ```
      */
     schedule: async (notice: LocalNotice): Promise<SystemResult<void>> => {
@@ -455,7 +456,7 @@ export async function createTauriNotifyProvider(
      */
     takeTap: async (): Promise<SystemResult<TappedNotice | null>> => {
       if (!mobile) {
-        return err(PROVIDER, "unsupported", MOBILE_ONLY);
+        return err(PROVIDER, "unsupported", TAPS_MOBILE_ONLY);
       }
 
       try {

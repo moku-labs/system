@@ -83,6 +83,7 @@ export function parsePendingDate(date: PendingDate): number | undefined {
 export type RawTap = {
   notification?: {
     id?: number;
+    // `unknown` on purpose: the raw IPC payload is not trusted; parseTap narrows it to a string.
     extra?: { mokuId?: unknown; data?: JsonValue } | null;
   };
 };

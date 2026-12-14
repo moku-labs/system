@@ -220,6 +220,120 @@ describe("onTap", () => {
   });
 });
 
+describe("onTap: the watch registers late or fails", () => {
+  it("a tap held while the watch was still registering is taken once it registers", async () => {
+    const watching = Promise.withResolvers<() => void>();
+    const fake = createTapProvider({ watchTaps: vi.fn(() => watching.promise) });
+    const ctx = createCtx();
+    start(ctx, fake.provider);
+    const listener = vi.fn();
+    createNotifyApi(ctx).onTap(listener);
+    await flush();
+
+    // actionPerformed fired before the watch existed: nothing woke, native holds the tap.
+    fake.hold(ENERGY_TAP);
+    watching.resolve(vi.fn<() => void>());
+    await flush();
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith(ENERGY_TAP);
+  });
+
+  it("a watch that rejects is logged, not an unhandled rejection", async () => {
+    const fake = createTapProvider({
+      watchTaps: vi.fn(() => Promise.reject(new Error("watch broke")))
+    });
+    const ctx = createCtx();
+    start(ctx, fake.provider);
+
+    createNotifyApi(ctx).onTap(vi.fn());
+    await flush();
+
+    expect(ctx.log.error).toHaveBeenCalledWith(
+      "notify:tap-watch-failed",
+      undefined,
+      expect.any(Error)
+    );
+  });
+
+  it("a take that rejects is logged, not an unhandled rejection", async () => {
+    const fake = createTapProvider({
+      takeTap: vi.fn(() => Promise.reject(new Error("take broke")))
+    });
+    const ctx = createCtx();
+    start(ctx, fake.provider);
+
+    createNotifyApi(ctx).onTap(vi.fn());
+    await flush();
+
+    expect(ctx.log.error).toHaveBeenCalledWith(
+      "notify:tap-take-failed",
+      undefined,
+      expect.any(Error)
+    );
+  });
+});
+
+/** A fake provider whose takes wait for `release`, so a listener can leave while one is in flight. */
+function createSlowTake() {
+  const fake = createTapProvider();
+  const take = fake.provider.takeTap;
+  const gate = Promise.withResolvers<undefined>();
+  const slowTake = vi.fn(async () => {
+    await gate.promise;
+    return take();
+  });
+  fake.provider.takeTap = slowTake;
+  return { fake, slowTake, release: () => gate.resolve(undefined) };
+}
+
+/** Subscribe, leave while the take is in flight, then let the take land on no listener. */
+async function dropTap(ctx: NotifyContext, release: () => void): Promise<void> {
+  const gone = vi.fn();
+  createNotifyApi(ctx).onTap(gone)();
+  release();
+  await flush();
+  expect(gone).not.toHaveBeenCalled();
+}
+
+describe("a tap taken when no listener is left", () => {
+  it("is kept and delivered once to the next listener", async () => {
+    const { fake, release } = createSlowTake();
+    fake.hold(ENERGY_TAP);
+    const ctx = createCtx();
+    start(ctx, fake.provider);
+    await dropTap(ctx, release);
+
+    const next = vi.fn();
+    createNotifyApi(ctx).onTap(next);
+    await flush();
+    fake.wake();
+    await flush();
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(next).toHaveBeenCalledWith(ENERGY_TAP);
+  });
+
+  it("is answered once by the next takeTap(), without asking native", async () => {
+    const { fake, slowTake, release } = createSlowTake();
+    fake.hold(ENERGY_TAP);
+    const ctx = createCtx();
+    start(ctx, fake.provider);
+    await dropTap(ctx, release);
+    const takesBefore = slowTake.mock.calls.length;
+    const api = createNotifyApi(ctx);
+
+    const first = await api.takeTap();
+    const nativeTakes = slowTake.mock.calls.length - takesBefore;
+    const again = await api.takeTap();
+
+    expect(first).toEqual({ ok: true, value: ENERGY_TAP, provider: "tauri" });
+    expect(nativeTakes).toBe(0);
+    // eslint-disable-next-line unicorn/no-null -- the public "no tap" value
+    expect(again).toEqual({ ok: true, value: null, provider: "tauri" });
+  });
+});
+
 describe("haltTaps / resumeTaps (app.stop() then app.start())", () => {
   it("halt keeps the listener and leaves the old watch to dispose; its wake takes nothing", async () => {
     const fake = createTapProvider();

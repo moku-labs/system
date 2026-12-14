@@ -64,16 +64,17 @@ await system.notify.cancel(["energy.full"]); // one reminder
 await system.notify.cancel(); // every pending reminder of the app
 ```
 
-Taps (mobile). Subscribe once, early — before or in your plugin's `onStart` — and the tap that
-launched the app arrives too:
+Taps (mobile). Subscribe once, early — before or right after `await system.start()` — and the tap
+that launched the app arrives too (a plugin subscribes the same way from its `onStart` with
+`ctx.require(notifyPlugin).onTap(...)`):
 
 ```ts
-// onStart of the game's reminders plugin
+// Once, where the app is created: before or after `await system.start()`.
 const off = system.notify.onTap(tap => {
   // tap: { id: "scents.charged", data: { kind: "scents" } }
   openScreenFor(tap.id);
 });
-// onStop: off();
+// When taps should no longer open screens: off();
 
 const first = await system.notify.takeTap();
 // { ok: true, value: { id: "energy.full", data: { kind: "energy" } }, provider: "tauri" } or value: null
@@ -155,7 +156,7 @@ type PendingNotice = {
 | `schedule` while `window.Notification` is absent (Tauri) | `err("tauri", "unavailable", …)` — checked **before** the earlier reminder is cancelled |
 | `cancel()` with no ids / `cancel([])` (Tauri mobile) | cancels every pending reminder / `ok`, nothing called |
 | `takeTap()` with no tap held, or a tap on a reminder not scheduled through this API (Tauri mobile) | `ok(null)` (the second case also warns `notify:tauri-tap-unknown`) |
-| `takeTap()` on Tauri **desktop**, no IPC | `err("tauri", "unsupported", "scheduling is mobile-only")` |
+| `takeTap()` on Tauri **desktop**, no IPC | `err("tauri", "unsupported", "notification taps are mobile-only")` |
 | `takeTap()` on web (with or without the `Notification` global) | `err("web", "unsupported")`, no message |
 | `take_tap` command throws (Tauri) | `err("tauri", "error", message)`, logged `notify:tauri-take-tap-failed` — never `"denied"` |
 
@@ -220,16 +221,24 @@ The web provider needs no cache — `Notification.permission` is a synchronous p
   `actionPerformed` event (a tap while the app runs), and when the app comes back from the background
   (`visibilitychange` to a page that shows, and `tauri://resumed`). The event payload is never read:
   every moment calls `take_tap`, so a tap that fires on the event *and* on resume is still delivered
-  once (D-TAP-1). Do not "optimise" this by reading the payload.
+  once (D-TAP-1). Do not "optimise" this by reading the payload. One more take follows as soon as the
+  watch has registered, so a tap whose event fired while the watch was still registering is not missed.
 - **One shared watch.** The native/document registrations start with the first listener of a running
   app and stop with the last `off()`. Listeners live in notify state and survive `app.stop()`: notify's
   `onStart` restarts the watch and takes once when listeners exist, so a listener subscribed before
   `app.start()` (or in another plugin's `onStart`) still gets the cold-start tap (D-TAP-2).
 - **Every listener gets the tap.** A tap goes to every listener subscribed at that moment; one that
   throws is logged (`notify:tap-listener-failed`) and does not stop the others.
+- **A tap is never dropped on the floor.** Native forgets a tap the moment it is taken, so a take that
+  lands after the last `off()` (the listener left while the take was in flight, or
+  `const off = onTap(fn); off();`) keeps the tap in notify state (the latest one). The next listener
+  gets it, or the next `takeTap()` answers it without asking native: once either way.
+- **A take in flight at `app.stop()` still lands.** Its tap goes to the listeners still subscribed
+  (they survive stop), or is kept as above. `onTap` starts no new take while the app is stopped.
 - **`takeTap()` and `onTap()` race fairly.** Whichever take reaches native first gets the tap; the other
   gets `null`. Use one or the other for the same screen.
-- **A registration that fails** (no `onAction` permission, `@tauri-apps/api/event` missing) is a warn
+- **A registration that fails** (no `onAction` permission, an `onAction` that throws at once,
+  `@tauri-apps/api/event` missing) is a warn
   (`notify:tauri-tap-watch-unavailable`); the other moments keep working.
 
 ## Configuration

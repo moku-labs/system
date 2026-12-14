@@ -234,8 +234,12 @@ export function createTapWatches(log: LogApi, onAction: OnAction): TapWatches {
         keep(watch, visibility);
       }
 
+      // `onAction` is called inside a then: a synchronous throw becomes one failed registration
+      // instead of rejecting the whole watch (and skipping `tauri://resumed`).
       const registrations: Promise<Unregister>[] = [
-        onAction(fire).then(listener => () => listener.unregister()),
+        Promise.resolve()
+          .then(() => onAction(fire))
+          .then(listener => () => listener.unregister()),
         listenResumed(fire)
       ];
       await Promise.all(
